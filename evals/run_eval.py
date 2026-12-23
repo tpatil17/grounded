@@ -1,0 +1,218 @@
+"""
+run_eval.py: run the suite and save every number.
+
+  python -m evals.run_eval --retrieval-only      no LLM calls
+  python -m evals.run_eval                       print the cost of a full run, then stop
+  python -m evals.run_eval --yes                 full run: retrieve, answer, judge
+  add --smoke for the small CI subset, --save-baseline to also write evals/baseline.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import time
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+
+import tiktoken
+
+from evals import metrics
+from evals.judge.judge import judge
+from evals.report import run_report
+from grounded.config import settings
+from grounded.generate.answer import answer
+from grounded.generate.citations import abstained, cited_ids
+from grounded.generate.prompt import SYSTEM, build_user_prompt
+from grounded.llm.client import LLMResult
+from grounded.llm.embeddings import embed
+from grounded.retrieve.dense import retrieve
+
+# Rough output sizes, used only for the cost estimate printed before a run.
+EST_ANSWER_OUTPUT, EST_JUDGE_OUTPUT = 500, 400
+CLAUDE_TOKEN_FACTOR = 1.35      # Claude counts more tokens than tiktoken for the same text
+
+
+def load_suite(smoke: bool) -> list[dict]:
+    items = [json.loads(line) for line in settings.suite_path.read_text().splitlines() if line.strip()]
+    if smoke:
+        keep = set(json.loads(settings.smoke_path.read_text()))
+        items = [i for i in items if i["id"] in keep]
+    return items
+
+
+def load_chunks_by_doc() -> dict[str, list[dict]]:
+    by_doc = defaultdict(list)
+    with settings.chunks_path.open() as f:
+        for line in f:
+            chunk = json.loads(line)
+            by_doc[chunk["doc_id"]].append(chunk)
+    return by_doc
+
+
+# --- Stage 1: retrieval ----------------------------------------------------------
+
+def run_retrieval(items: list[dict]) -> tuple[list[dict], dict[str, list[dict]]]:
+    """Return one result per question, plus the full chunks each question retrieved."""
+    chunks_by_doc = load_chunks_by_doc()
+    embed([i["question"] for i in items])      # one batch, so the timing below is search only
+    results, retrieved = [], {}
+    for item in items:
+        start = time.perf_counter()
+        chunks = retrieve(item["question"], settings.retrieval_k)
+        seconds = time.perf_counter() - start
+        retrieved[item["id"]] = chunks
+        scores = None                          # unanswerable questions have nothing to find
+        if item["evidence"]:
+            scores = metrics.retrieval_scores(chunks, item["evidence"])
+            scores["ceiling"] = metrics.ceiling(chunks_by_doc, item["evidence"])
+        results.append({
+            "id": item["id"], "source": item["source"], "split": item["split"],
+            "answer_type": item["answer_type"], "question": item["question"],
+            "retrieved": [{"chunk_id": c["chunk_id"], "score": round(c["score"], 4)} for c in chunks],
+            "retrieval_s": round(seconds, 4), "retrieval": scores,
+        })
+    return results, retrieved
+
+
+# --- Stage 2: answers and judging ---------------------------------------------------
+
+def estimate_cost(items: list[dict], retrieved: dict) -> tuple[int, float]:
+    """(number of calls, dollars) if nothing is cached. An upper estimate."""
+    enc = tiktoken.get_encoding(settings.chunk_tokenizer)
+    prompt = sum(len(enc.encode(SYSTEM + build_user_prompt(
+        i["question"], retrieved[i["id"]][:settings.generation_k]), disallowed_special=()))
+        for i in items)
+    judged = sum(1 for i in items if i["evidence"])
+    cost = settings.cost(settings.answer_model, prompt, EST_ANSWER_OUTPUT * len(items),
+                         settings.answer_service_tier)
+    cost += settings.cost(settings.judge_model, int(prompt * CLAUDE_TOKEN_FACTOR),
+                          EST_JUDGE_OUTPUT * judged)
+    return len(items) + judged, cost
+
+
+def usage(result: LLMResult) -> dict:
+    return {"model": result.model, "input_tokens": result.input_tokens,
+            "output_tokens": result.output_tokens, "latency_s": result.latency_s,
+            "complete": result.complete, "cached": result.cached}
+
+
+def grade(item: dict, chunks: list[dict]) -> dict:
+    """Answer one question and score the answer."""
+    shown = chunks[:settings.generation_k]
+    reply = answer(item["question"], shown)
+    declined, cited = abstained(reply.text), cited_ids(reply.text)
+    out = {"answer": reply.text, "abstained": declined, "cited": cited, "answer_usage": usage(reply),
+           "citation_accuracy": None, "faithful": None, "judge_reason": None, "judge_usage": None}
+
+    if not item["evidence"]:                   # unanswerable: right only if it declined
+        out["verdict"] = "correct" if declined else "incorrect"
+    elif declined:                             # answerable, but it gave up: no judge needed
+        out["verdict"] = "incorrect"
+    else:
+        out["citation_accuracy"] = metrics.citation_accuracy(cited, shown, item["evidence"])
+        verdict, result = judge(item, shown, reply.text)
+        out["judge_usage"] = usage(result)
+        out["verdict"] = verdict["correctness"] if verdict else None
+        if verdict:
+            out["faithful"] = float(verdict["faithful"])
+            out["judge_reason"] = verdict["reason"]
+    known = out["verdict"] is not None
+    out["correct"] = float(out["verdict"] == "correct") if known else None
+    out["partial"] = float(out["verdict"] == "partial") if known else None
+    return out
+
+
+def run_generation(items: list[dict], results: list[dict], retrieved: dict) -> None:
+    """Fill in "generation" on every result. Finished calls are cached, so a rerun resumes."""
+    with ThreadPoolExecutor(settings.llm_workers) as pool:
+        graded = pool.map(lambda i: grade(i, retrieved[i["id"]]), items)
+        for n, (result, generation) in enumerate(zip(results, graded), 1):
+            result["generation"] = generation
+            if n % 10 == 0 or n == len(items):
+                print(f"  graded {n}/{len(items)}", flush=True)
+
+
+# --- Reporting ------------------------------------------------------------------------
+
+def operations(results: list[dict]) -> dict:
+    """Latency, tokens and cost. Cost is what the run costs with an empty cache."""
+    search = [r["retrieval_s"] for r in results]
+    ops = {"search p50 / p95 (s)": f"{metrics.percentile(search, .5):.3f} / {metrics.percentile(search, .95):.3f}"}
+    for stage, model, tier in (("answer", settings.answer_model, settings.answer_service_tier),
+                               ("judge", settings.judge_model, "")):
+        calls = [r["generation"][f"{stage}_usage"] for r in results
+                 if r.get("generation") and r["generation"][f"{stage}_usage"]]
+        if not calls:
+            continue
+        tokens_in = sum(c["input_tokens"] for c in calls)
+        tokens_out = sum(c["output_tokens"] for c in calls)
+        latency = [c["latency_s"] for c in calls]
+        ops[f"{stage} p50 / p95 (s)"] = f"{metrics.percentile(latency, .5):.1f} / {metrics.percentile(latency, .95):.1f}"
+        ops[f"{stage} calls (from cache)"] = f"{len(calls)} ({sum(c['cached'] for c in calls)})"
+        ops[f"{stage} tokens in / out"] = f"{tokens_in:,} / {tokens_out:,}"
+        ops[f"{stage} cost (USD)"] = round(settings.cost(model, tokens_in, tokens_out, tier), 4)
+        ops[f"{stage} incomplete replies"] = sum(not c["complete"] for c in calls)
+        ops[f"{stage} model reported"] = ", ".join(sorted({c["model"] for c in calls}))
+    return ops
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Run the eval suite.")
+    ap.add_argument("--retrieval-only", action="store_true", help="no LLM calls")
+    ap.add_argument("--smoke", action="store_true", help="only the CI subset")
+    ap.add_argument("--yes", action="store_true", help="approve the cost of the LLM calls")
+    ap.add_argument("--run-name", default="baseline")
+    ap.add_argument("--save-baseline", action="store_true")
+    args = ap.parse_args()
+    if args.save_baseline and args.smoke:
+        ap.error("the baseline must come from the full suite, not --smoke")
+
+    items = load_suite(args.smoke)
+    results, retrieved = run_retrieval(items)
+
+    if not args.retrieval_only:
+        calls, dollars = estimate_cost(items, retrieved)
+        print(f"Full run: up to {calls} LLM calls, about ${dollars:.2f} (less if cached)")
+        if not args.yes:
+            print("Nothing was sent to an LLM. Run again with --yes, or use --retrieval-only.")
+            return 1
+        run_generation(items, results, retrieved)
+
+    now = datetime.now(timezone.utc)
+    run = {
+        "run_name": args.run_name,
+        "mode": "retrieval-only" if args.retrieval_only else "full",
+        "smoke": args.smoke,
+        "timestamp": now.isoformat(timespec="seconds"),
+        "git_commit": git("rev-parse", "HEAD"),
+        "git_dirty": bool(git("status", "--porcelain")),
+        "suite": settings.suite_path.name,
+        "suite_sha256": hashlib.sha256(settings.suite_path.read_bytes()).hexdigest(),
+        "chunks_sha256": hashlib.sha256(settings.chunks_path.read_bytes()).hexdigest(),
+        "config": settings.snapshot(),
+        "groups": metrics.grouped(results),
+        "operations": operations(results),
+        "items": results,
+    }
+    settings.results_dir.mkdir(parents=True, exist_ok=True)
+    path = settings.results_dir / f"{now:%Y%m%dT%H%M%SZ}_{args.run_name}.json"
+    path.write_text(json.dumps(run, indent=1) + "\n")
+    print("\n" + run_report(run) + f"\n\nSaved {path}")
+    if args.save_baseline:
+        shutil.copy(path, settings.baseline_path)
+        print(f"Saved {settings.baseline_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -3,3 +3,6 @@ __pycache__/
 *.py[cod]
 .env
 *.db
+data/processed/
+data/cache/
+.pytest_cache/
