@@ -15,7 +15,7 @@ The full plan lives in `docs/SPEC.md`. Read it before starting any phase. Work o
 1. **Evals first.** Before building a feature, make sure the eval harness can measure it. If a metric for the feature does not exist yet, add it first.
 2. **No silent regressions.** After any change to ingestion, retrieval or generation, run `make eval` and compare against `evals/baseline.json`. Report the before and after table in your summary.
 3. **Ablations, not vibes.** When adding a component (hybrid search, reranker, structured parsing), keep the old path behind a config flag so the eval can run both. Never delete the baseline path.
-4. **Never edit the golden set** (`evals/golden/golden.jsonl`) to make a test pass. If you think a golden item is wrong, stop and tell me which item and why. I own that file.
+4. **Never edit the evaluation data** (`evals/golden/`, and `evals/suite/` including every `grounded_10k_v*.jsonl`) to make a test pass. If you think an item is wrong, stop and tell me which item and why. I own those files. Suite versions are frozen; a fix means a new version, built by me.
 5. **Never edit DECISIONS.md.** I write it. You may suggest entries in your summary at the end of a phase.
 6. **Plan before code.** At the start of each phase, propose a plan (files to create or change, approach, how it will be measured) and wait for approval.
 7. **Small, explainable code.** Prefer plain Python and readable functions over clever abstractions or heavy frameworks. I need to be able to explain every module in an interview. Do not add LangChain or LlamaIndex.
@@ -64,7 +64,8 @@ src/grounded/
   api/           app
   observability/ tracing
 evals/
-  golden/golden.jsonl      (owned by me, do not edit)
+  golden/                  own set, FinanceBench curation, checkers (owned by me, do not edit)
+  suite/                   merged, versioned test suite plus SUITE.md (owned by me, do not edit)
   judge/                   versioned judge prompts and calibration labels
   metrics.py, run_eval.py, compare.py
   results/                 one JSON per run

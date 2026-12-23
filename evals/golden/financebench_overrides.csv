@@ -1,0 +1,24 @@
+id,answer_type,keep,reason
+fb_00302,comparison,yes,PPNE in two years compared; answer is yes or no
+fb_00464,qualitative,yes,Judgment from business description
+fb_00494,qualitative,yes,Forecast stated in text
+fb_00563,derived,yes,Needs growth rates per segment
+fb_00585,derived,yes,Effective tax rates computed from the income statement
+fb_00591,derived,yes,FCF conversion is a calculated ratio
+fb_00702,qualitative,yes,Identify unusual items from the text
+fb_00757,lookup,yes,Customer concentration is stated directly
+fb_00859,table,yes,Notional values come from a derivatives table
+fb_01865,table,yes,Organic growth by segment comes from a table
+fb_01964,table,yes,Read from the balance sheet
+fb_01981,qualitative,yes,Judgment from card member metrics and discussion
+fb_02024,table,yes,Expected benefit payments table
+fb_02416,lookup,yes,Acquisitions named in the text
+fb_00995,qualitative,yes,Multi part answer; grade by key points
+fb_01077,qualitative,yes,Multi part answer; grade by key points
+fb_01079,qualitative,yes,Multi part answer; grade by key points
+fb_01091,qualitative,yes,Multi part answer; grade by key points
+fb_01107,qualitative,yes,Multi part answer; grade by key points
+fb_01198,qualitative,yes,Multi part answer; grade by key points
+fb_01328,table,yes,Read from the income statement
+fb_01148,qualitative,yes,Industry description from the text
+fb_01290,qualitative,yes,Customers described in the text

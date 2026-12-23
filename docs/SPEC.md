@@ -52,7 +52,7 @@ Investment advice, forecasts, real time market data, and arithmetic done by the 
 
 **Goals**
 - Answer questions over 10-K filings with citations at the passage level
-- Measurable improvement over a naive baseline on a hand built golden set
+- Measurable improvement over a naive baseline on a 10-K subset of FinanceBench, plus a small hand built set
 - Access control enforced inside the retrieval query, with tests proving no leaks
 - An LLM judge whose agreement with human labels is measured, not assumed
 - A CI gate that blocks merges which lower retrieval quality
@@ -84,6 +84,11 @@ Investment advice, forecasts, real time market data, and arithmetic done by the 
 - Every request must send a declared User-Agent with your name and email, for example `User-Agent: Tanishq Patil your.email@example.com`. Requests without it get 403 errors.
 - Stay under 10 requests per second. Exceeding it gets you temporarily blocked. Add a small sleep or a rate limiter, and cache downloads so you never fetch the same file twice.
 
+### FinanceBench 10-K filings (the benchmark corpus)
+- The curated benchmark (section 5) uses 64 10-K filings from 31 companies, fiscal years 2015 to 2023, supplied as PDFs in the FinanceBench GitHub repo.
+- `evals/golden/curate_financebench.py --download-pdfs` downloads exactly the PDFs the curated questions need into `data/raw/financebench/` and writes `data/manifest_financebench.json` with a sha256 for each file.
+- These are PDFs, while the recent filings from `fetch.py` are HTML, so the ingestion pipeline handles both formats. Every chunk from a PDF records its page range (counted from 0, to match FinanceBench).
+
 ### Fictional internal notes (added in Phase 4)
 - 3 to 5 short markdown notes per team in `data/internal/<team>/`, each starting with the line `FICTIONAL NOTE FOR TESTING. NOT REAL RESEARCH.`
 - Content: made up analyst opinions and meeting notes about the companies that team covers. A unique marker phrase in each note (for example `MARKER-TEAMA-07`) makes leak detection exact.
@@ -91,7 +96,40 @@ Investment advice, forecasts, real time market data, and arithmetic done by the 
 
 Raw filings go in `data/raw/` and are gitignored. The fetch script plus the manifest (company, CIK, fiscal year, accession number, URL, sha256 of the downloaded file) make the corpus reproducible.
 
-## 5. Golden set (Phase 0, built by hand)
+## 5. Evaluation sets
+
+Grounded is evaluated on two sets, always reported separately.
+
+### 5a. FinanceBench 10-K (the headline benchmark)
+
+FinanceBench (Islam et al. 2023, https://github.com/patronus-ai/financebench) is a public benchmark of questions about company filings, each with an answer and the evidence page. Its open sample has 150 questions; this project keeps only the 112 about 10-K filings, dropping 10-Q, 8-K and earnings report questions. Check the repo's license and credit it in the README.
+
+`evals/golden/curate_financebench.py` does the curation:
+1. Keeps the 10-K questions only
+2. Maps FinanceBench's reasoning labels onto Grounded's answer types: pure information extraction becomes `table` or `lookup`, anything with numerical reasoning becomes `derived`, and unlabeled questions are flagged for review
+3. Applies the review decisions in `evals/golden/financebench_overrides.csv` (one row per changed item, with a reason)
+4. Writes `evals/golden/financebench_10k.jsonl` and a review sheet
+
+Result after review: **112 questions over 64 filings and 31 companies**, split into:
+- **core (43):** 24 table, 12 qualitative, 6 lookup, 1 comparison. Used from Phase 1 onward.
+- **derived (69):** need a calculation (ratios, growth rates, margins, or yes/no judgments built on them). Reported from Phase 1 as a baseline, but this is the target set for the Phase 8 calculation tool.
+
+Items keep their FinanceBench id (`fb_03029`), question and answer exactly as published, so results stay comparable with other FinanceBench numbers. Do not reword them.
+
+**Evidence matching for FinanceBench items is by page.** Each evidence item has `doc_id` and `page_index` (counted from 0). A retrieved chunk is relevant if it comes from that document and its page range includes that page. Exact quote matching is not used here because PDF text extraction breaks words apart ("Cash Flow s"), which would turn parsing noise into false retrieval failures.
+
+### 5b. Own set (written by hand, about 25 questions)
+
+Covers what FinanceBench does not: recent filings (fiscal 2024 to 2026 from `fetch.py`), `unanswerable` questions, cross company `multi_doc` questions, and, from Phase 4, questions answered only by the fictional internal notes. Written in the golden set spreadsheet, exported as CSV and converted to `evals/golden/golden.jsonl`.
+
+Suggested mix for the own set: about 5 lookup or numeric, 5 table, 4 qualitative, 4 comparison or multi_doc, 5 unanswerable, plus internal notes questions in Phase 4.
+
+**Evidence matching for own set items is by quote**, against the HTML filings:
+- Text answers: a short exact span. A chunk is relevant if it contains the normalized quote.
+- Table answers: the pieces that must appear together, separated by `...`, in table order, for example `Earnings per share ... Basic ... 9.01`. A chunk is relevant if it contains every piece, in that order.
+- Normalization before comparing: lowercase, collapse whitespace, turn curly quotes and apostrophes into straight ones, remove ® and ™, and remove `$` signs and thousands separators inside numbers.
+
+### Own set format
 
 File: `evals/golden/golden.jsonl`, one JSON object per line.
 
@@ -116,9 +154,25 @@ File: `evals/golden/golden.jsonl`, one JSON object per line.
 - `unanswerable` items have an empty evidence list. The correct behavior is to say the answer is not in the documents.
 - Leave `tenants` empty until Phase 4.
 
-**Target mix for 60 to 80 items:** about 20% lookup, 20% table, 15% numeric, 15% comparison or multi_doc, 15% qualitative, 10% unanswerable, 5% whatever you find tricky. Derived items are added in Phase 8.
-
 Verify every quote against the source, and cross check every number against XBRL company facts while writing. A wrong golden item poisons every later number.
+
+### 5c. The merged suite (what the eval runner reads)
+
+`evals/suite/build_suite.py --version N` merges the two sets into `evals/suite/grounded_10k_vN.jsonl`, one shared schema for both:
+- `source` is `own` or `financebench`; `source_id` keeps FinanceBench's original id
+- `split` is `core` or `derived`
+- each evidence item carries its own `match` (`quote` or `page`), so one matcher handles both sets
+- `provenance` keeps FinanceBench's labels and our curation decision
+
+It validates every item against both manifests, refuses to overwrite an existing version, and writes:
+- `smoke_vN.json`: the fixed CI subset, 2 core items per source and answer type (seeded)
+- `SUITE.md`: the datasheet, with counts, the sha256 of the suite file, the FinanceBench citation, the license note and every change made to FinanceBench
+
+**Rules for the suite**
+- Versions are frozen. Fixing or adding an item means building version N+1; old versions stay in the repo, and every eval run records which version it used.
+- Results are always reported per source and split, plus combined. Only the FinanceBench rows are comparable with other published FinanceBench results.
+- FinanceBench questions and answers are never reworded.
+- Version 1: 135 items (23 own, 112 FinanceBench) over 69 filings.
 
 ## 6. Metrics
 
@@ -144,13 +198,18 @@ Every run writes a JSON file with: run name, git commit, config snapshot (models
 
 Each phase ends with the end of phase checklist in CLAUDE.md and a comparison table in the README.
 
-### Phase 0: Corpus and golden set (by hand)
-- Choose the filings, write `data/manifest.json`
-- Write 60 to 80 golden items following section 5
-- **Done when:** every item has a verified quote, numbers are cross checked against XBRL, and the answer type mix is roughly on target
+### Phase 0: Corpus and evaluation sets
+- Run `fetch.py` for the recent filings (`data/manifest.json`)
+- Run `curate_financebench.py --download-pdfs` for the benchmark filings and questions (`data/manifest_financebench.json`, `evals/golden/financebench_10k.jsonl`)
+- Read the review CSV and the overrides file; change any decision you disagree with and rerun
+- Write the own set of about 25 questions (section 5b) and check it with `build_golden.py`
+- Build the merged suite, version 1 (section 5c)
+- **Done when:** both manifests exist, the FinanceBench set shows 0 items needing review, and every own set item has a verified quote
 
 ### Phase 1: Naive baseline and eval harness
-- `fetch.py`, `parse_naive.py` (HTML to plain text), fixed size chunking (for example 512 tokens with 64 overlap), dense only retrieval, one LLM call with top k chunks
+- `parse_naive.py`: HTML to plain text for the recent filings, and PDF to text page by page (for example with pypdf) for the FinanceBench filings. Each chunk records its document and, for PDFs, the page range it spans
+- Fixed size chunking (for example 512 tokens with 64 overlap), dense only retrieval, one LLM call with top k chunks
+- The eval runner reads `evals/suite/grounded_10k_v1.jsonl` and reports results per source and split (own core, FinanceBench core, FinanceBench derived) plus combined
 - Answers must cite chunk IDs in a fixed format so citation accuracy can be computed
 - `run_eval.py`, `metrics.py`, `compare.py`, results JSON, markdown summary
 - Save the result as `evals/baseline.json`
@@ -188,7 +247,7 @@ Each phase ends with the end of phase checklist in CLAUDE.md and a comparison ta
 - **Discuss in DECISIONS.md:** why filter before retrieval rather than after (post filtering leaks through logs and traces, and loses recall when top k fills up with forbidden chunks)
 
 ### Phase 5: Judge calibration
-- Run the system on the golden set and hand label about 50 answers yourself (correct, partial, incorrect, plus faithful yes or no). Include qualitative items, since those are the hardest to judge
+- Run the system on both evaluation sets and hand label about 50 answers yourself (correct, partial, incorrect, plus faithful yes or no). Include qualitative items, since those are the hardest to judge
 - Store labels in `evals/judge/human_labels.jsonl`
 - Compute agreement between the LLM judge and your labels (Cohen's kappa plus raw agreement), per label and per answer type
 - Iterate on the judge prompt (`judge_prompt_v1.md`, `v2`, ...) and report kappa per version. Keep every version
@@ -197,7 +256,7 @@ Each phase ends with the end of phase checklist in CLAUDE.md and a comparison ta
 
 ### Phase 6: CI gate
 - `.github/workflows/eval-gate.yml` runs on every pull request
-- **Hard gate (deterministic, free):** retrieval metrics on the full golden set plus the ACL leak tests. Fail if recall@5 or MRR drops more than 2 points below `baseline.json`, or if any leak test fails
+- **Hard gate (deterministic, free):** retrieval metrics on FinanceBench core and the own set, plus the ACL leak tests. Fail if recall@5 or MRR drops more than 2 points below `baseline.json`, or if any leak test fails
 - **Soft report (costs money):** generation metrics on a fixed smoke subset (about 20 items), posted as a PR comment, not blocking. Requires an API key stored as a repository secret
 - Cache the embedding model and the built index between runs to keep CI fast. CI must not hit EDGAR: use a cached or committed copy of the processed corpus
 - A deliberate process for updating `baseline.json` (only from main, only on purpose, never automatically)
@@ -214,7 +273,7 @@ Each phase ends with the end of phase checklist in CLAUDE.md and a comparison ta
 - Add a `calculate` tool the model can call through function calling. It accepts an arithmetic expression whose operands must each reference a cited passage (value, doc, chunk ID). Evaluate it with a safe expression evaluator, never `eval()`
 - The answer returns the inputs, the formula and the result, so an analyst can check every step
 - Validate before computing: every operand must appear in its cited chunk (exact match after normalizing commas and units); units must be consistent (millions vs thousands); reject the call otherwise
-- Add 8 to 12 `derived` golden items (margins, year over year growth, ratios) with `inputs` and `formula` filled in
+- The main test set is the 69 FinanceBench derived items, which already exist. Optionally add a few own set `derived` items on recent filings, with `inputs` and `formula` filled in
 - **Metrics:** derived accuracy, correct input selection rate, and how often the model calculated without the tool when it should have used it
 - **Done when:** derived accuracy is reported with and without the tool (the without version shows why the tool exists)
 - **Discuss in DECISIONS.md:** the split of responsibilities (the LLM chooses inputs and formula, code does the math) and how each part is evaluated separately
@@ -226,7 +285,7 @@ Problem, product and scenario, architecture diagram, results table showing progr
 
 Template, to be completed with your measured results:
 
-> Built Grounded, a RAG system over SEC 10-K filings with retrieval time access control and an eval gated CI pipeline. Raised recall@5 from X to Y over a naive baseline through hybrid BM25 and dense retrieval, cross encoder reranking and table aware parsing; calibrated an LLM judge to kappa Z against held out human labels; added a deterministic calculation tool that raised derived question accuracy from A to B.
+> Built Grounded, a RAG system over SEC 10-K filings with retrieval time access control and an eval gated CI pipeline. On a 10-K subset of FinanceBench, raised recall@5 from X to Y over a naive baseline through hybrid BM25 and dense retrieval, cross encoder reranking and table aware parsing; calibrated an LLM judge to kappa Z against held out human labels; added a deterministic calculation tool that raised derived question accuracy from A to B.
 
 Do not fill in any letter until the number exists.
 
