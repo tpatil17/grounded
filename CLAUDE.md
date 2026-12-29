@@ -10,6 +10,14 @@ The point of the project is not the chatbot. It is showing measurable, explainab
 
 The full plan lives in `docs/SPEC.md`. Read it before starting any phase. Work on one phase at a time, in order.
 
+## Project status
+
+Update this section at the end of every phase.
+
+- **Phase 0 (done):** corpus and evaluation suite. 15 EDGAR 10-Ks (5 companies, fiscal 2024 to 2026, HTML) plus 64 FinanceBench 10-Ks (31 companies, 2015 to 2023, PDF). Suite `grounded_10k_v1.jsonl`: 135 items (23 own, 112 FinanceBench), see `evals/suite/SUITE.md`.
+- **Phase 1 (done):** naive baseline and eval harness. 19,708 chunks (2,027 from HTML, 17,681 from PDFs). Baseline, dense retrieval only, combined: recall@5 0.38, recall@10 0.55, MRR 0.22, correct 0.36, faithful 0.96, abstained on 57% of answerable questions. Full numbers in `evals/baseline.json`.
+- **Phase 2 (next):** hybrid retrieval (BM25 plus dense, RRF) and reranking. Main hypothesis: relevant chunks often sit at ranks 6 to 10 (recall@10 0.55 vs recall@5 0.38), but only the top `generation_k` = 5 reach the model.
+
 ## Working rules
 
 1. **Evals first.** Before building a feature, make sure the eval harness can measure it. If a metric for the feature does not exist yet, add it first.
@@ -24,53 +32,66 @@ The full plan lives in `docs/SPEC.md`. Read it before starting any phase. Work o
 10. **Secrets.** API keys come from environment variables only. Never write keys into code, config files, logs or eval results.
 11. **EDGAR etiquette.** Every request to sec.gov or data.sec.gov sends the User-Agent from the `EDGAR_USER_AGENT` env var (name plus email), stays under 10 requests per second, and is cached on disk so no file is downloaded twice. Tests and CI never call EDGAR.
 12. **No `eval()` or `exec()`** anywhere, including the Phase 8 calculator. Use a safe expression parser.
+13. **Paid steps need my approval.** Ingestion and full eval runs print their cost and stop. Never add `--yes` or `YES=1` yourself: show me the estimate and wait. Use `make eval-retrieval` (free) for iteration and ablations; do one paid full run per phase, on the configuration we pick.
+14. **Never delete the caches** (`data/cache/embeddings.db` and `data/cache/llm/`). They make reruns free and identical. If a cache entry looks wrong, tell me instead of clearing it.
+15. **Baselines come from a clean commit.** Commit first, then run with `--save-baseline`, and check that the run records `git_dirty: false`.
+16. **One variable at a time.** Each phase changes only what that phase is about. Hold the parser, chunking, embedding model, `generation_k`, prompt and judge constant unless the phase is about them. If you think something else should change, say so instead of changing it.
+17. **Reproduce before comparing.** After adding a new path behind a flag, run the old configuration first and confirm it reproduces the previous retrieval numbers exactly. If it does not, stop and explain why.
 
 ## Stack
 
+What is actually in use. Change a line here only when a DECISIONS.md entry changes it.
+
 - Python 3.11+, managed with `uv`
-- Qdrant (Docker) for dense and sparse vectors plus payload filtering
-- Embeddings: `BAAI/bge-small-en-v1.5` via sentence-transformers (local, free), swappable in config
-- Reranker: `BAAI/bge-reranker-base` cross-encoder (local), swappable in config
-- Sparse retrieval: BM25 (via Qdrant sparse vectors or `rank_bm25`, decided in Phase 2)
-- Parsing: naive HTML to text for the baseline; Docling for structure aware parsing in Phase 3
-- LLM: thin provider agnostic client in `src/grounded/llm/client.py` (Anthropic and OpenAI behind one interface)
-- API: FastAPI
-- Tracing: OpenTelemetry, viewed locally in Arize Phoenix (Docker)
-- Tests: pytest
-- CI: GitHub Actions
+- Qdrant 1.21 in Docker (`docker-compose.yml`, localhost only). One collection per ingestion config (`settings.index_name`), so ablations never overwrite each other. Exact search, so the same question always returns the same chunks.
+- Parsing (Phase 1, naive): BeautifulSoup for EDGAR HTML (drops `script`, `style`, `ix:header`); pypdf for FinanceBench PDFs, page by page, recording where each page starts
+- Chunking: fixed windows of 512 tokens with 64 overlap, tiktoken `cl100k_base`. Each chunk records `page_start` and `page_end` (counted from 0) for PDFs, `None` for HTML
+- Embeddings: OpenAI `text-embedding-3-small` (1536 dimensions) through the API, cached in SQLite (D002)
+- Answer model: OpenAI `gpt-6-luna`, reasoning effort low, default tier (flex was often unavailable) (D002)
+- Judge: Anthropic `claude-haiku-5-5`, effort low, JSON schema output, prompt `evals/judge/judge_prompt_v1.md`. Uncalibrated until Phase 5 (D002)
+- LLM client: `src/grounded/llm/client.py`, one `complete()` for both providers, every finished reply cached on disk by a hash of the full request
+- Sparse retrieval: BM25, decided in Phase 2 (record as a DECISIONS entry)
+- Reranker: cross encoder, decided in Phase 2 (record as a DECISIONS entry)
+- Later phases: Docling for structure aware parsing (Phase 3), FastAPI (Phase 7), OpenTelemetry with Arize Phoenix (Phase 7)
+- Tests: pytest. CI: GitHub Actions (Phase 6)
 
 ## Commands
 
-Keep the Makefile current with these targets:
+Keep the Makefile current. Paid steps print their cost and stop unless approved with `YES=1`.
 
-- `make setup`: install dependencies, start Docker services
-- `make fetch`: download the corpus into `data/raw/` (gitignored)
-- `make ingest`: parse, chunk, embed and index the corpus
-- `make eval`: run the full eval suite, write results to `evals/results/<timestamp>_<run_name>.json` and print a markdown summary table
-- `make eval-smoke`: run the fast subset used in CI
-- `make compare A=<run> B=<run>`: print a diff table between two eval runs
-- `make test`: run pytest (unit, ACL leak and injection tests)
-- `make serve`: start the API
+- `make setup`: install dependencies, start Qdrant
+- `make fetch`: download both corpora into `data/raw/` (cached, gitignored)
+- `make ingest`: parse, chunk, embed and index (paid: embeddings; free when cached)
+- `make eval-retrieval NAME=<run>`: retrieval metrics only, no LLM calls. Use this for every ablation
+- `make eval NAME=<run>`: full run (retrieve, answer, judge); prints the cost, runs only with `YES=1`
+- `make eval-smoke`: retrieval metrics on the CI subset
+- `make compare A=evals/baseline.json B=<run>`: diff table between two runs
+- `make test`: pytest
+- To replace the baseline (clean commit only): `uv run python -m evals.run_eval --run-name <name> --yes --save-baseline`
+
+Results go to `evals/results/<timestamp>_<run_name>.json` with the git commit, dirty flag, suite hash, chunks hash and full config.
 
 ## Repository layout
 
 ```
 src/grounded/
-  config.py
-  ingest/        fetch, parse_naive, parse_structured, chunk, index
-  retrieve/      dense, sparse, hybrid, rerank, acl
-  generate/      prompt, answer, citations
-  llm/           client
-  api/           app
-  observability/ tracing
+  config.py                every setting (pydantic settings, env vars, .env)
+  ingest/                  fetch, parse_naive, chunk, index   (later: parse_structured)
+  retrieve/                dense                              (Phase 2: sparse, hybrid, rerank; Phase 4: acl)
+  generate/                prompt, answer, citations
+  llm/                     client, embeddings
+  api/, observability/     Phase 7
 evals/
   golden/                  own set, FinanceBench curation, checkers (owned by me, do not edit)
   suite/                   merged, versioned test suite plus SUITE.md (owned by me, do not edit)
-  judge/                   versioned judge prompts and calibration labels
-  metrics.py, run_eval.py, compare.py
+  judge/                   judge.py and versioned judge prompts (calibration labels in Phase 5)
+  metrics.py               relevance (quote or page match) and every score built on it
+  run_eval.py              runs the suite, saves one JSON per run
+  report.py, compare.py    summary table, diff between two runs
   results/                 one JSON per run
-  baseline.json            the scores CI compares against
-tests/
+  baseline.json            the scores later phases and CI compare against
+tests/                     test_ingest, test_metrics, test_generate
+data/                      manifests and FinanceBench metadata committed; raw/, processed/, cache/ gitignored
 docs/SPEC.md
 DECISIONS.md               (owned by me, do not edit)
 ```
@@ -84,3 +105,5 @@ At the end of every phase, give me:
 3. Anything that got worse, and your best explanation of why
 4. Two or three suggested DECISIONS.md entries (the choice made, the alternative, the evidence)
 5. Five questions an interviewer might ask me about this phase
+6. A proposed update to the Project status section above (I apply it)
+7. The cost of the phase: paid runs made and their total in USD
