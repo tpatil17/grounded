@@ -33,7 +33,7 @@ def compare(a: dict, b: dict) -> str:
         if group not in b["groups"]:
             continue
         for metric in RETRIEVAL + GENERATION:
-            before, after = a["groups"][group][metric], b["groups"][group][metric]
+            before, after = a["groups"][group].get(metric), b["groups"][group].get(metric)
             if before is not None and after is not None:
                 rows.append([group, metric, fmt(before), fmt(after), f"{after - before:+.3f}"])
     return table(["group", "metric", "A", "B", "change"], rows)
@@ -47,7 +47,8 @@ def main() -> int:
         print(f"{label}: {run['run_name']} ({run['timestamp']}, {run['mode']}, {run['suite']})")
     if (a["suite_sha256"], a["smoke"]) != (b["suite_sha256"], b["smoke"]):
         print("WARNING: these runs used different questions, so the changes are not comparable.")
-    changed = [k for k in a["config"] if a["config"][k] != b["config"].get(k)]
+    keys = [*a["config"], *(k for k in b["config"] if k not in a["config"])]     # newer runs have more settings
+    changed = [k for k in keys if a["config"].get(k) != b["config"].get(k)]
     print(f"Config changes: {', '.join(changed) or 'none'}\n")
     print(compare(a, b))
     return 0

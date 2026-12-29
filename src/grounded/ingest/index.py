@@ -1,6 +1,9 @@
 """
 index.py: the whole ingestion pipeline. Parse, chunk, embed, store in Qdrant.
 
+Each point holds one chunk with its dense vector and its BM25 sparse vector, so
+a payload filter applies to both searches in the same way.
+
 Run with `make ingest`. It rebuilds the collection from scratch every time, so
 the index always matches the config. Embeddings are cached, so a rebuild with
 the same chunks is free.
@@ -27,6 +30,7 @@ from grounded.config import settings
 from grounded.ingest.chunk import Chunk, chunk_document
 from grounded.ingest.parse_naive import parse
 from grounded.llm.embeddings import embed, uncached
+from grounded.retrieve.bm25 import chunk_vector, term_id, tokenize
 
 UPSERT_BATCH = 256
 
@@ -54,16 +58,34 @@ def build_chunks() -> list[Chunk]:
     return [chunk for chunks in per_filing for chunk in chunks]
 
 
-def store(chunks: list[Chunk], vectors) -> None:
+def sparse_vectors(chunks: list[Chunk]) -> list[models.SparseVector]:
+    tokenized = [tokenize(c.text) for c in chunks]
+    average_length = sum(map(len, tokenized)) / len(tokenized)
+    words = {t for tokens in tokenized for t in tokens}
+    collisions = len(words) - len({term_id(w) for w in words})
+    print(f"BM25: {len(words):,} distinct tokens, {collisions} hash collisions, "
+          f"{average_length:.1f} tokens per chunk on average")
+    weights = [chunk_vector(tokens, average_length) for tokens in tokenized]
+    return [models.SparseVector(indices=list(w), values=list(w.values())) for w in weights]
+
+
+def store(chunks: list[Chunk], vectors, sparse: list[models.SparseVector]) -> None:
     client = QdrantClient(url=settings.qdrant_url, timeout=60)
     name = settings.index_name
     if client.collection_exists(name):
         client.delete_collection(name)
-    client.create_collection(name, vectors_config=models.VectorParams(
-        size=settings.embedding_dim, distance=models.Distance.COSINE))
+    client.create_collection(
+        name,
+        vectors_config=models.VectorParams(size=settings.embedding_dim, distance=models.Distance.COSINE),
+        sparse_vectors_config={
+            settings.sparse_vector_name: models.SparseVectorParams(modifier=models.Modifier.IDF)},
+    )
     for i in range(0, len(chunks), UPSERT_BATCH):
         client.upsert(name, wait=True, points=[
-            models.PointStruct(id=i + j, vector=vectors[i + j].tolist(), payload=asdict(chunk))
+            models.PointStruct(id=i + j, payload=asdict(chunk), vector={
+                "": vectors[i + j].tolist(),                 # "" is the default, unnamed vector
+                settings.sparse_vector_name: sparse[i + j],
+            })
             for j, chunk in enumerate(chunks[i:i + UPSERT_BATCH])
         ])
     stored = client.count(name, exact=True).count
@@ -94,7 +116,7 @@ def main() -> int:
         print("Nothing was sent. Run again with --yes to approve the cost.")
         return 1
 
-    store(chunks, embed([c.text for c in chunks]))
+    store(chunks, embed([c.text for c in chunks]), sparse_vectors(chunks))
     print(f"Indexed {len(chunks)} chunks in Qdrant collection '{settings.index_name}'")
     return 0
 
