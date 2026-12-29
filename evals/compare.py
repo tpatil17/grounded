@@ -3,7 +3,8 @@ compare.py: before and after table for two eval runs.
 
   python -m evals.compare evals/baseline.json <run>
 
-A run is a path, or any part of a file name in evals/results/ (newest match wins).
+A run is a path, a run name, or any part of a file name in evals/results/. An exact
+run name is tried first, so "dense" never picks up "dense_rerank". Newest match wins.
 """
 
 from __future__ import annotations
@@ -19,7 +20,8 @@ from grounded.config import settings
 def load(ref: str) -> dict:
     path = Path(ref)
     if not path.is_file():
-        found = sorted(settings.results_dir.glob(f"*{ref}*.json"))
+        found = (sorted(settings.results_dir.glob(f"*Z_{ref}.json"))
+                 or sorted(settings.results_dir.glob(f"*{ref}*.json")))
         if not found:
             raise SystemExit(f"No run matches '{ref}'")
         path = found[-1]

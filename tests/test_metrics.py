@@ -91,3 +91,12 @@ def test_groups_keep_unanswerable_questions_out_of_retrieval():
     assert g["own core"]["recall@1"] == 1
     assert g["own core / unanswerable"]["recall@1"] is None
     assert g["combined"]["correct"] is None                  # no generation was run
+
+
+def test_an_exact_run_name_beats_a_partial_match(tmp_path, monkeypatch):
+    from evals import compare
+    monkeypatch.setattr(compare.settings, "results_dir", tmp_path)
+    for name in ("20260101T000000Z_dense", "20260102T000000Z_dense_rerank"):
+        (tmp_path / f"{name}.json").write_text(f'{{"run_name": "{name}"}}')
+    assert compare.load("dense")["run_name"].endswith("Z_dense")
+    assert compare.load("rerank")["run_name"].endswith("dense_rerank")
