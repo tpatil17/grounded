@@ -16,6 +16,8 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "pypdf[crypto]>=7.4.2",
     "qdrant-client>=1.21.0",
+    "sentence-transformers>=6.3.0",
+    "snowballstemmer>=3.2.1",
     "tiktoken>=0.14.0",
 ]
 

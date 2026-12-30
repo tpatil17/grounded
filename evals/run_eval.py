@@ -19,6 +19,7 @@ import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from importlib.metadata import version
 
 import tiktoken
 
@@ -31,11 +32,14 @@ from grounded.generate.citations import abstained, cited_ids
 from grounded.generate.prompt import SYSTEM, build_user_prompt
 from grounded.llm.client import LLMResult
 from grounded.llm.embeddings import embed
-from grounded.retrieve.dense import retrieve
+from grounded.retrieve.search import search
 
 # Rough output sizes, used only for the cost estimate printed before a run.
 EST_ANSWER_OUTPUT, EST_JUDGE_OUTPUT = 500, 400
 CLAUDE_TOKEN_FACTOR = 1.35      # Claude counts more tokens than tiktoken for the same text
+
+# Versions that can change a ranking or a score, saved with every run.
+LIBRARIES = ("qdrant-client", "snowballstemmer", "sentence-transformers", "transformers", "torch")
 
 
 def load_suite(smoke: bool) -> list[dict]:
@@ -61,21 +65,27 @@ def run_retrieval(items: list[dict]) -> tuple[list[dict], dict[str, list[dict]]]
     """Return one result per question, plus the full chunks each question retrieved."""
     chunks_by_doc = load_chunks_by_doc()
     embed([i["question"] for i in items])      # one batch, so the timing below is search only
+    search(items[0]["question"], settings.retrieval_k)     # warm up: connect, load the reranker
     results, retrieved = [], {}
-    for item in items:
+    for n, item in enumerate(items, 1):
         start = time.perf_counter()
-        chunks = retrieve(item["question"], settings.retrieval_k)
+        found = search(item["question"], settings.retrieval_k)
         seconds = time.perf_counter() - start
-        retrieved[item["id"]] = chunks
+        chunks = retrieved[item["id"]] = found.chunks
+        if settings.rerank and n % 20 == 0:
+            print(f"  searched {n}/{len(items)}", flush=True)
         scores = None                          # unanswerable questions have nothing to find
         if item["evidence"]:
             scores = metrics.retrieval_scores(chunks, item["evidence"])
             scores["ceiling"] = metrics.ceiling(chunks_by_doc, item["evidence"])
+            scores["candidate_recall"] = metrics.candidate_recall(found.candidates, item["evidence"])
         results.append({
             "id": item["id"], "source": item["source"], "split": item["split"],
             "answer_type": item["answer_type"], "question": item["question"],
             "retrieved": [{"chunk_id": c["chunk_id"], "score": round(c["score"], 4)} for c in chunks],
-            "retrieval_s": round(seconds, 4), "retrieval": scores,
+            "retrieval_s": round(seconds, 4),
+            "stage_s": {stage: round(s, 4) for stage, s in found.seconds.items()},
+            "retrieval": scores,
         })
     return results, retrieved
 
@@ -142,8 +152,11 @@ def run_generation(items: list[dict], results: list[dict], retrieved: dict) -> N
 
 def operations(results: list[dict]) -> dict:
     """Latency, tokens and cost. Cost is what the run costs with an empty cache."""
-    search = [r["retrieval_s"] for r in results]
-    ops = {"search p50 / p95 (s)": f"{metrics.percentile(search, .5):.3f} / {metrics.percentile(search, .95):.3f}"}
+    total = [r["retrieval_s"] for r in results]
+    ops = {"search p50 / p95 (s)": f"{metrics.percentile(total, .5):.3f} / {metrics.percentile(total, .95):.3f}"}
+    for stage in results[0]["stage_s"]:
+        times = [r["stage_s"][stage] for r in results]
+        ops[f"  {stage} p50 / p95 (s)"] = f"{metrics.percentile(times, .5):.3f} / {metrics.percentile(times, .95):.3f}"
     for stage, model, tier in (("answer", settings.answer_model, settings.answer_service_tier),
                                ("judge", settings.judge_model, "")):
         calls = [r["generation"][f"{stage}_usage"] for r in results
@@ -195,11 +208,12 @@ def main() -> int:
         "smoke": args.smoke,
         "timestamp": now.isoformat(timespec="seconds"),
         "git_commit": git("rev-parse", "HEAD"),
-        "git_dirty": bool(git("status", "--porcelain")),
+        "git_dirty": bool(git("status", "--porcelain", "--", ".", ":!evals/results")),   # results are output, not code
         "suite": settings.suite_path.name,
         "suite_sha256": hashlib.sha256(settings.suite_path.read_bytes()).hexdigest(),
         "chunks_sha256": hashlib.sha256(settings.chunks_path.read_bytes()).hexdigest(),
         "config": settings.snapshot(),
+        "libraries": {name: version(name) for name in LIBRARIES},
         "groups": metrics.grouped(results),
         "operations": operations(results),
         "items": results,

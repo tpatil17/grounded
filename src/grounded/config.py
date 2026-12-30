@@ -8,6 +8,7 @@ below. Any field can be overridden, for example: CHUNK_TOKENS=256 make ingest
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -44,9 +45,25 @@ class Settings(BaseSettings):
 
     # Retrieval
     qdrant_url: str = "http://localhost:6333"
-    retrieval_mode: str = "dense"
+    retrieval_mode: Literal["dense", "sparse", "hybrid"] = "dense"
     retrieval_k: int = 10                  # how many chunks are ranked and scored
     generation_k: int = 5                  # how many of those the LLM reads
+    candidate_k: int = 50                  # how deep hybrid fuses, and how many chunks the reranker reads
+    rrf_k: int = 60                        # the constant in 1 / (k + rank)
+
+    # BM25. Changing the tokenizer or these values means a new sparse_version and a new `make ingest`.
+    sparse_vector_name: str = "bm25"
+    sparse_version: str = "bm25v1"
+    bm25_k1: float = 1.2                   # how fast repeating a word stops adding score
+    bm25_b: float = 0.75                   # how strongly long chunks are penalised
+
+    # Reranker (local cross encoder)
+    rerank: bool = True                    # RERANK=on | off; off with dense is the Phase 1 baseline
+    rerank_model: str = "Alibaba-NLP/gte-reranker-modernbert-base"
+    rerank_revision: str = "f7481e6055501a30fb19d090657df9ec1f79ab2c"
+    rerank_device: str = "mps"             # Apple GPU; "cpu" elsewhere
+    rerank_batch: int = 16
+    rerank_show_id: bool = True            # show it the chunk ID, which names the company and year
 
     # Answers
     answer_model: str = "gpt-6-luna"
@@ -75,7 +92,8 @@ class Settings(BaseSettings):
     @property
     def index_name(self) -> str:
         """One collection per ingestion config, so ablations never overwrite each other."""
-        return f"{self.parser}_{self.chunk_tokens}_{self.chunk_overlap}_{self.embedding_model}"
+        return (f"{self.parser}_{self.chunk_tokens}_{self.chunk_overlap}_{self.embedding_model}"
+                f"_{self.sparse_version}")
 
     @property
     def chunks_path(self) -> Path:

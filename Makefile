@@ -1,4 +1,4 @@
-.PHONY: setup fetch ingest eval eval-retrieval eval-smoke compare test
+.PHONY: setup fetch ingest eval eval-retrieval eval-smoke compare ablation test
 
 # Paid steps print their cost and stop. Approve with YES=1, for example: make eval YES=1
 APPROVE = $(if $(YES),--yes,)
@@ -26,6 +26,9 @@ eval-smoke:       ## retrieval metrics on the fixed CI subset
 
 compare:          ## make compare A=evals/baseline.json B=<run>
 	uv run python -m evals.compare $(A) $(B)
+
+ablation:         ## make ablation RUNS="dense sparse hybrid", the first run is the reference
+	uv run python -m evals.ablation $(RUNS)
 
 test:
 	uv run pytest -q

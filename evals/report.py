@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-RETRIEVAL = ["recall@1", "recall@5", "recall@10", "mrr", "all_found@10", "ceiling"]
+RETRIEVAL = ["recall@1", "recall@5", "recall@10", "mrr", "all_found@10", "candidate_recall", "ceiling"]
 GENERATION = ["correct", "partial", "faithful", "citation_accuracy",
               "abstained_unanswerable", "abstained_answerable"]
 
@@ -17,7 +17,7 @@ def table(header: list[str], rows: list[list]) -> str:
 
 
 def metrics_table(groups: dict[str, dict], metrics: list[str], count: str) -> str:
-    rows = [[name, g[count], *(fmt(g[m]) for m in metrics)]
+    rows = [[name, g[count], *(fmt(g.get(m)) for m in metrics)]
             for name, g in groups.items() if g[count]]
     return table(["group", "n", *metrics], rows)
 

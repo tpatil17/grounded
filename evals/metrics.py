@@ -58,6 +58,17 @@ def ceiling(chunks_by_doc: dict[str, list[dict]], evidence: list[dict]) -> float
                      for ev in evidence for chunk in chunks_by_doc.get(ev["doc_id"], [])))
 
 
+def candidate_recall(candidates: list[dict] | None, evidence: list[dict]) -> float | None:
+    """
+    1 if a relevant chunk was among the reranker's candidates: the best recall it
+    could reach. Separates "never found" from "found but ranked badly". None
+    without a reranker.
+    """
+    if candidates is None:
+        return None
+    return float(any(matches(chunk, ev) for ev in evidence for chunk in candidates))
+
+
 # --- Citations -----------------------------------------------------------------
 
 def citation_accuracy(cited: list[str], shown: list[dict], evidence: list[dict]) -> float | None:
@@ -98,6 +109,7 @@ def summarize(items: list[dict]) -> dict:
     out = {"n": len(items), "n_retrieval": len(retrieval)}
     for name in names:
         out["mrr" if name == "rr" else name] = average(r[name] for r in retrieval)
+    out["candidate_recall"] = average(r.get("candidate_recall") for r in retrieval)
     out["correct"] = average(g["correct"] for g in generation)
     out["partial"] = average(g["partial"] for g in generation)
     out["faithful"] = average(g["faithful"] for g in generation)
