@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -30,12 +30,17 @@ class Settings(BaseSettings):
     results_dir: Path = Path("evals/results")
     baseline_path: Path = Path("evals/baseline.json")
 
-    # Ingestion
-    parser: str = "naive"
+    # Ingestion. The defaults are the Phase 1 path; Phase 3 adds the others.
+    parser: Literal["naive", "structured"] = "naive"
+    chunker: Literal["fixed", "structure"] = "fixed"     # structure = split on sections, tables on their own
+    chunk_context: bool = False            # start each chunk with company, fiscal year and section
     parse_workers: int = 6
     chunk_tokens: int = 512
     chunk_overlap: int = 64
     chunk_tokenizer: str = "cl100k_base"   # the tokenizer of text-embedding-3-*
+    table_max_tokens: int = 512            # structure chunker: larger tables are split by rows
+    section_min_tokens: int = 128          # structure chunker: shorter sections join the next one
+    parse_version: str = "v1"              # change it when the structured parser changes
 
     # Embeddings
     embedding_model: str = "text-embedding-3-small"
@@ -50,6 +55,7 @@ class Settings(BaseSettings):
     generation_k: int = 5                  # how many of those the LLM reads
     candidate_k: int = 50                  # how deep hybrid fuses, and how many chunks the reranker reads
     rrf_k: int = 60                        # the constant in 1 / (k + rank)
+    recall_token_budget: int = 2560        # eval only: 5 x 512, the text the answer model reads at baseline
 
     # BM25. Changing the tokenizer or these values means a new sparse_version and a new `make ingest`.
     sparse_vector_name: str = "bm25"
@@ -89,15 +95,36 @@ class Settings(BaseSettings):
         "claude-haiku-5-5": (0.10, 0.50),
     }
 
+    @model_validator(mode="after")
+    def _structure_needs_the_structured_parser(self) -> Settings:
+        if self.parser == "naive" and (self.chunker == "structure" or self.chunk_context):
+            raise ValueError("CHUNKER=structure and CHUNK_CONTEXT=on need PARSER=structured")
+        return self
+
+    @property
+    def chunk_set(self) -> str:
+        """Names one way of parsing and chunking. The naive name is the one Phase 1 used."""
+        sizes = f"{self.chunk_tokens}_{self.chunk_overlap}"
+        if self.parser == "naive":
+            return f"naive_{sizes}"
+        name = f"structured-{self.parse_version}_{self.chunker}_{sizes}"
+        if self.chunker == "structure":
+            name += f"_t{self.table_max_tokens}_s{self.section_min_tokens}"
+        return name + ("_context" if self.chunk_context else "")
+
     @property
     def index_name(self) -> str:
         """One collection per ingestion config, so ablations never overwrite each other."""
-        return (f"{self.parser}_{self.chunk_tokens}_{self.chunk_overlap}_{self.embedding_model}"
-                f"_{self.sparse_version}")
+        return f"{self.chunk_set}_{self.embedding_model}_{self.sparse_version}"
 
     @property
     def chunks_path(self) -> Path:
-        return self.processed_dir / f"chunks_{self.parser}_{self.chunk_tokens}_{self.chunk_overlap}.jsonl"
+        return self.processed_dir / f"chunks_{self.chunk_set}.jsonl"
+
+    @property
+    def parsed_dir(self) -> Path:
+        """One JSON per filing from the structured parser, so parsing can stop and resume."""
+        return self.processed_dir / "parsed" / self.parse_version
 
     def cost(self, model: str, input_tokens: int, output_tokens: int = 0, tier: str = "") -> float:
         key = f"{model}:{tier}" if f"{model}:{tier}" in self.prices else model

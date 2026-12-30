@@ -64,25 +64,31 @@ def load_chunks_by_doc() -> dict[str, list[dict]]:
 def run_retrieval(items: list[dict]) -> tuple[list[dict], dict[str, list[dict]]]:
     """Return one result per question, plus the full chunks each question retrieved."""
     chunks_by_doc = load_chunks_by_doc()
+    # The reranker orders all its candidates anyway. Keeping them costs nothing, and
+    # recall@budget needs more than 10 chunks when chunks are small.
+    depth = max(settings.candidate_k, settings.retrieval_k) if settings.rerank else settings.retrieval_k
     embed([i["question"] for i in items])      # one batch, so the timing below is search only
-    search(items[0]["question"], settings.retrieval_k)     # warm up: connect, load the reranker
+    search(items[0]["question"], depth)     # warm up: connect, load the reranker
     results, retrieved = [], {}
     for n, item in enumerate(items, 1):
         start = time.perf_counter()
-        found = search(item["question"], settings.retrieval_k)
+        found = search(item["question"], depth)
         seconds = time.perf_counter() - start
-        chunks = retrieved[item["id"]] = found.chunks
+        chunks = retrieved[item["id"]] = found.chunks[:settings.retrieval_k]
         if settings.rerank and n % 20 == 0:
             print(f"  searched {n}/{len(items)}", flush=True)
         scores = None                          # unanswerable questions have nothing to find
         if item["evidence"]:
             scores = metrics.retrieval_scores(chunks, item["evidence"])
+            scores["recall@budget"] = metrics.recall_within(found.chunks, item["evidence"],
+                                                            settings.recall_token_budget)
             scores["ceiling"] = metrics.ceiling(chunks_by_doc, item["evidence"])
             scores["candidate_recall"] = metrics.candidate_recall(found.candidates, item["evidence"])
         results.append({
             "id": item["id"], "source": item["source"], "split": item["split"],
             "answer_type": item["answer_type"], "question": item["question"],
             "retrieved": [{"chunk_id": c["chunk_id"], "score": round(c["score"], 4)} for c in chunks],
+            "shown_tokens": sum(c["n_tokens"] for c in chunks[:settings.generation_k]),
             "retrieval_s": round(seconds, 4),
             "stage_s": {stage: round(s, 4) for stage, s in found.seconds.items()},
             "retrieval": scores,
@@ -154,6 +160,7 @@ def operations(results: list[dict]) -> dict:
     """Latency, tokens and cost. Cost is what the run costs with an empty cache."""
     total = [r["retrieval_s"] for r in results]
     ops = {"search p50 / p95 (s)": f"{metrics.percentile(total, .5):.3f} / {metrics.percentile(total, .95):.3f}"}
+    ops["tokens in the chunks shown, mean"] = round(metrics.average(r["shown_tokens"] for r in results))
     for stage in results[0]["stage_s"]:
         times = [r["stage_s"][stage] for r in results]
         ops[f"  {stage} p50 / p95 (s)"] = f"{metrics.percentile(times, .5):.3f} / {metrics.percentile(times, .95):.3f}"
@@ -212,6 +219,7 @@ def main() -> int:
         "suite": settings.suite_path.name,
         "suite_sha256": hashlib.sha256(settings.suite_path.read_bytes()).hexdigest(),
         "chunks_sha256": hashlib.sha256(settings.chunks_path.read_bytes()).hexdigest(),
+        "chunk_stats": metrics.chunk_stats([c for doc in load_chunks_by_doc().values() for c in doc]),
         "config": settings.snapshot(),
         "libraries": {name: version(name) for name in LIBRARIES},
         "groups": metrics.grouped(results),

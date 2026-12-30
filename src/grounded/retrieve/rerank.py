@@ -12,7 +12,7 @@ from __future__ import annotations
 from functools import lru_cache
 
 from grounded.config import settings
-from grounded.generate.prompt import format_passages
+from grounded.generate.prompt import format_passages, full_text
 
 
 @lru_cache(maxsize=1)
@@ -27,7 +27,7 @@ def _model():
 
 def passage(chunk: dict) -> str:
     """With the ID, the same text the answer model sees. The ID names the company and year."""
-    return format_passages([chunk]) if settings.rerank_show_id else chunk["text"]
+    return format_passages([chunk]) if settings.rerank_show_id else full_text(chunk)
 
 
 def rerank(question: str, candidates: list[dict]) -> list[dict]:

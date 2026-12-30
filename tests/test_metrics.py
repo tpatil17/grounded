@@ -1,7 +1,7 @@
 import pytest
 
-from evals.metrics import (average, ceiling, citation_accuracy, grouped, matches, percentile,
-                           retrieval_scores)
+from evals.metrics import (average, ceiling, chunk_stats, citation_accuracy, grouped, matches, percentile,
+                           recall_within, retrieval_scores)
 
 
 def chunk(cid, text="", pages=(None, None)):
@@ -100,3 +100,37 @@ def test_an_exact_run_name_beats_a_partial_match(tmp_path, monkeypatch):
         (tmp_path / f"{name}.json").write_text(f'{{"run_name": "{name}"}}')
     assert compare.load("dense")["run_name"].endswith("Z_dense")
     assert compare.load("rerank")["run_name"].endswith("dense_rerank")
+
+
+def test_table_pipes_do_not_break_a_quote():
+    row = chunk("A:0001", "| Total | revenue | $331,839 |\n| Basic | $9.01 |")
+    assert matches(row, quote("A", "Total revenue 331,839 Basic 9.01"))
+    assert not matches(row, quote("A", "Total revenue 9.01"))
+
+
+def test_the_matcher_never_reads_the_context_line():
+    c = {**chunk("A:0001", "Net sales 5"), "context": "Apple | fiscal 2026"}
+    assert not matches(c, quote("A", "fiscal 2026"))
+
+
+def test_recall_within_a_token_budget():
+    ranked = [{**chunk(f"A:{n}", pages=(n, n)), "n_tokens": 100} for n in range(4)]
+    assert recall_within(ranked, [page("A", 2)], 300) == 1        # third chunk ends exactly at 300
+    assert recall_within(ranked, [page("A", 2)], 299) == 0
+    assert recall_within(ranked, [page("A", 9)], 9999) == 0
+
+
+def test_chunk_stats():
+    chunks = [{**chunk("A:0", pages=(1, 2)), "n_tokens": 10}, {**chunk("B:0"), "n_tokens": 20, "is_table": True}]
+    assert chunk_stats(chunks) == {"chunks": 2, "mean_tokens": 15, "mean_pages": 2, "tables": 1}
+
+
+def test_gained_and_lost_by_group():
+    from evals.ablation import gained_and_lost
+    def run(**recall):
+        return {"items": [{"id": k, "source": "own", "split": "core", "retrieval": {"recall@5": v},
+                           "answer_type": "table" if k < "c" else "lookup"} for k, v in recall.items()]}
+    before, after = run(a=0.0, b=1.0, c=0.0), run(a=1.0, b=0.0, c=1.0)
+    assert gained_and_lost(before, after, "combined") == (["a", "c"], ["b"])
+    assert gained_and_lost(before, after, "own core / table") == (["a"], ["b"])
+    assert gained_and_lost(before, after, "financebench core") == ([], [])

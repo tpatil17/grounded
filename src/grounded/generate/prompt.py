@@ -14,8 +14,13 @@ Rules:
 - If the passages do not contain the answer, reply with exactly this and nothing else: {NOT_FOUND}"""
 
 
+def full_text(chunk: dict) -> str:
+    """What every model reads: the context line, if the chunk has one, then the text."""
+    return f"{chunk['context']}\n{chunk['text']}" if chunk.get("context") else chunk["text"]
+
+
 def format_passages(chunks: list[dict]) -> str:
-    return "\n\n".join(f"[{c['chunk_id']}]\n{c['text']}" for c in chunks)
+    return "\n\n".join(f"[{c['chunk_id']}]\n{full_text(c)}" for c in chunks)
 
 
 def build_user_prompt(question: str, chunks: list[dict]) -> str:

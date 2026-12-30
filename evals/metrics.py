@@ -5,6 +5,7 @@ Relevance is decided per evidence item, by its "match" field:
   quote  the chunk is from the right filing and contains the quote. Uses
          normalize() and find_quote() from build_golden.py, the code that
          checked the quotes when the golden set was written.
+         Table pipes are ignored: they are our markup, not the filing's words.
   page   the chunk is from the right filing and its page range covers page_index.
 
 Page matching is the easier test: touching the page counts, even if the answer
@@ -13,11 +14,13 @@ sits elsewhere on it. Do not compare own set and FinanceBench recall directly.
 
 from __future__ import annotations
 
+import re
 from statistics import mean
 
 from evals.golden.build_golden import find_quote, normalize
 
 K_VALUES = (1, 5, 10)
+_PIPES = re.compile(r"\s*\|\s*")
 
 
 # --- Relevance ---------------------------------------------------------------
@@ -26,7 +29,7 @@ def matches(chunk: dict, evidence: dict) -> bool:
     if chunk["doc_id"] != evidence["doc_id"]:
         return False
     if evidence["match"] == "quote":
-        return find_quote(evidence["quote"], normalize(chunk["text"]))[0]
+        return find_quote(evidence["quote"], normalize(_PIPES.sub(" ", chunk["text"])))[0]
     if evidence["match"] == "page":
         return (chunk["page_start"] is not None
                 and chunk["page_start"] <= evidence["page_index"] <= chunk["page_end"])
@@ -50,6 +53,29 @@ def retrieval_scores(ranked: list[dict], evidence: list[dict]) -> dict:
         scores[f"recall@{k}"] = float(any(r <= k for r in found))
         scores[f"all_found@{k}"] = float(len(found) == len(ranks) and all(r <= k for r in found))
     return scores
+
+
+def recall_within(ranked: list[dict], evidence: list[dict], budget: int) -> float:
+    """
+    1 if any evidence is matched by the top chunks that fit in `budget` tokens.
+    recall@5 favours large chunks, which show more text; this gives every chunk
+    size the same amount of text.
+    """
+    used = 0
+    for chunk in ranked:
+        used += chunk["n_tokens"]
+        if used > budget:
+            return 0.0
+        if any(matches(chunk, ev) for ev in evidence):
+            return 1.0
+    return 0.0
+
+
+def chunk_stats(chunks: list[dict]) -> dict:
+    """Size of the index. More pages per chunk makes page matching easier."""
+    pages = [c["page_end"] - c["page_start"] + 1 for c in chunks if c["page_start"] is not None]
+    return {"chunks": len(chunks), "mean_tokens": mean(c["n_tokens"] for c in chunks),
+            "mean_pages": average(pages), "tables": sum(bool(c.get("is_table")) for c in chunks)}
 
 
 def ceiling(chunks_by_doc: dict[str, list[dict]], evidence: list[dict]) -> float:
@@ -109,6 +135,7 @@ def summarize(items: list[dict]) -> dict:
     out = {"n": len(items), "n_retrieval": len(retrieval)}
     for name in names:
         out["mrr" if name == "rr" else name] = average(r[name] for r in retrieval)
+    out["recall@budget"] = average(r.get("recall@budget") for r in retrieval)
     out["candidate_recall"] = average(r.get("candidate_recall") for r in retrieval)
     out["correct"] = average(g["correct"] for g in generation)
     out["partial"] = average(g["partial"] for g in generation)
