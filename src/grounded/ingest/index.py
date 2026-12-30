@@ -27,8 +27,9 @@ import tiktoken
 from qdrant_client import QdrantClient, models
 
 from grounded.config import settings
+from grounded.generate.prompt import full_text
+from grounded.ingest import chunk_structured, parse_naive, parse_structured
 from grounded.ingest.chunk import Chunk, chunk_document
-from grounded.ingest.parse_naive import parse
 from grounded.llm.embeddings import embed, uncached
 from grounded.retrieve.bm25 import chunk_vector, term_id, tokenize
 
@@ -43,7 +44,13 @@ def load_filings() -> list[dict]:
 
 def parse_and_chunk(filing: dict) -> list[Chunk]:
     logging.getLogger("pypdf").setLevel(logging.ERROR)   # silence font warnings
-    doc = parse(filing["doc_id"], Path(filing["local_path"]))
+    doc_id, path = filing["doc_id"], Path(filing["local_path"])
+    if settings.chunker == "structure":
+        return chunk_structured.chunk_filing(parse_structured.parse(doc_id, path), filing)
+    if settings.parser == "structured":
+        doc = parse_structured.as_plain_doc(parse_structured.parse(doc_id, path))
+    else:
+        doc = parse_naive.parse(doc_id, path)
     return chunk_document(doc, settings.chunk_tokens, settings.chunk_overlap,
                           settings.chunk_tokenizer)
 
@@ -59,7 +66,7 @@ def build_chunks() -> list[Chunk]:
 
 
 def sparse_vectors(chunks: list[Chunk]) -> list[models.SparseVector]:
-    tokenized = [tokenize(c.text) for c in chunks]
+    tokenized = [tokenize(full_text(asdict(c))) for c in chunks]
     average_length = sum(map(len, tokenized)) / len(tokenized)
     words = {t for tokens in tokenized for t in tokens}
     collisions = len(words) - len({term_id(w) for w in words})
@@ -108,7 +115,8 @@ def main() -> int:
         return 0
 
     enc = tiktoken.get_encoding(settings.chunk_tokenizer)
-    missing = uncached([c.text for c in chunks])
+    texts = [full_text(asdict(c)) for c in chunks]
+    missing = uncached(texts)
     tokens = sum(len(t) for t in enc.encode_batch(missing, disallowed_special=()))
     print(f"To embed: {len(missing)} chunks, {tokens:,} tokens, "
           f"about ${settings.cost(settings.embedding_model, tokens):.2f}")
@@ -116,7 +124,7 @@ def main() -> int:
         print("Nothing was sent. Run again with --yes to approve the cost.")
         return 1
 
-    store(chunks, embed([c.text for c in chunks]), sparse_vectors(chunks))
+    store(chunks, embed(texts), sparse_vectors(chunks))
     print(f"Indexed {len(chunks)} chunks in Qdrant collection '{settings.index_name}'")
     return 0
 

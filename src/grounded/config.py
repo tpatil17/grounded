@@ -7,10 +7,11 @@ below. Any field can be overridden, for example: CHUNK_TOKENS=256 make ingest
 
 from __future__ import annotations
 
+from importlib.metadata import version
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -30,12 +31,27 @@ class Settings(BaseSettings):
     results_dir: Path = Path("evals/results")
     baseline_path: Path = Path("evals/baseline.json")
 
-    # Ingestion
-    parser: str = "naive"
+    # Ingestion. The Phase 1 path is PARSER=naive CHUNKER=fixed CHUNK_CONTEXT=off.
+    parser: Literal["naive", "structured"] = "structured"
+    chunker: Literal["fixed", "structure"] = "structure"     # structure = split on sections, tables on their own
+    chunk_context: bool = True             # start each chunk with company, fiscal year and section
     parse_workers: int = 6
     chunk_tokens: int = 512
     chunk_overlap: int = 64
     chunk_tokenizer: str = "cl100k_base"   # the tokenizer of text-embedding-3-*
+    table_max_tokens: int = 512            # structure chunker: larger tables are split by rows
+    section_min_tokens: int = 128          # structure chunker: shorter sections join the next one
+    parse_version: str = "v1"              # change it when the rules in parse_structured.py change
+
+    # Docling (PDF tables and headings). Changing any of these means parsing every PDF again.
+    docling_table_mode: Literal["accurate", "fast"] = "accurate"
+    docling_device: str = "mps"            # layout model only; Docling runs the table model on the CPU
+    docling_workers: int = 2               # processes, about 1.3 GB each
+    docling_threads: int = 4               # per process
+    docling_layout_repo: str = "docling-project/docling-layout-heron"
+    docling_layout_revision: str = "8f39ad3c0b4c58e9c2d2c84a38465abf757272d8"
+    docling_table_repo: str = "docling-project/docling-models"
+    docling_table_revision: str = "fc0f2d45e2218ea24bce5045f58a389aed16dc23"
 
     # Embeddings
     embedding_model: str = "text-embedding-3-small"
@@ -50,6 +66,7 @@ class Settings(BaseSettings):
     generation_k: int = 5                  # how many of those the LLM reads
     candidate_k: int = 50                  # how deep hybrid fuses, and how many chunks the reranker reads
     rrf_k: int = 60                        # the constant in 1 / (k + rank)
+    recall_token_budget: int = 2560        # eval only: 5 x 512, the text the answer model reads at baseline
 
     # BM25. Changing the tokenizer or these values means a new sparse_version and a new `make ingest`.
     sparse_vector_name: str = "bm25"
@@ -58,7 +75,7 @@ class Settings(BaseSettings):
     bm25_b: float = 0.75                   # how strongly long chunks are penalised
 
     # Reranker (local cross encoder)
-    rerank: bool = True                    # RERANK=on | off; off with dense is the Phase 1 baseline
+    rerank: bool = True                    # RERANK=on | off; off with dense is Phase 1 retrieval
     rerank_model: str = "Alibaba-NLP/gte-reranker-modernbert-base"
     rerank_revision: str = "f7481e6055501a30fb19d090657df9ec1f79ab2c"
     rerank_device: str = "mps"             # Apple GPU; "cpu" elsewhere
@@ -89,15 +106,38 @@ class Settings(BaseSettings):
         "claude-haiku-5-5": (0.10, 0.50),
     }
 
+    @model_validator(mode="after")
+    def _structure_needs_the_structured_parser(self) -> Settings:
+        if self.chunker == "structure" and self.parser != "structured":
+            raise ValueError("CHUNKER=structure needs PARSER=structured")
+        if self.chunk_context and self.chunker != "structure":
+            raise ValueError("CHUNK_CONTEXT=on needs CHUNKER=structure, which knows each chunk's section")
+        return self
+
+    @property
+    def chunk_set(self) -> str:
+        """Names one way of parsing and chunking. The naive name is the one Phase 1 used."""
+        sizes = f"{self.chunk_tokens}_{self.chunk_overlap}"
+        if self.parser == "naive":
+            return f"naive_{sizes}"
+        name = f"structured-{self.parse_version}_{self.chunker}_{sizes}"
+        if self.chunker == "structure":
+            name += f"_t{self.table_max_tokens}_s{self.section_min_tokens}"
+        return name + ("_context" if self.chunk_context else "")
+
     @property
     def index_name(self) -> str:
         """One collection per ingestion config, so ablations never overwrite each other."""
-        return (f"{self.parser}_{self.chunk_tokens}_{self.chunk_overlap}_{self.embedding_model}"
-                f"_{self.sparse_version}")
+        return f"{self.chunk_set}_{self.embedding_model}_{self.sparse_version}"
 
     @property
     def chunks_path(self) -> Path:
-        return self.processed_dir / f"chunks_{self.parser}_{self.chunk_tokens}_{self.chunk_overlap}.jsonl"
+        return self.processed_dir / f"chunks_{self.chunk_set}.jsonl"
+
+    @property
+    def docling_dir(self) -> Path:
+        """Docling's full output, one JSON per PDF, so parsing can stop and resume."""
+        return self.processed_dir / f"docling_{version('docling')}_{self.docling_table_mode}"
 
     def cost(self, model: str, input_tokens: int, output_tokens: int = 0, tier: str = "") -> float:
         key = f"{model}:{tier}" if f"{model}:{tier}" in self.prices else model

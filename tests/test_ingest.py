@@ -78,11 +78,9 @@ def test_overlap_must_be_smaller_than_the_chunk():
         chunk_document(ParsedDoc("D", "x", None), 10, 10, TOKENIZER)
 
 
-def test_every_golden_item_is_reachable_in_the_index():
-    """Parsing and chunking must not lose any evidence."""
-    path = Path("data/processed/chunks_naive_512_64.jsonl")
-    if not path.exists():
-        pytest.skip("run make ingest first")
+@pytest.mark.parametrize("path", sorted(Path("data/processed").glob("chunks_*.jsonl")), ids=lambda p: p.stem)
+def test_every_golden_item_is_reachable_in_the_index(path):
+    """Parsing and chunking must not lose any evidence, whatever the configuration."""
     from evals.metrics import matches
     by_doc = {}
     for line in path.open():
