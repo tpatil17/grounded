@@ -10,7 +10,8 @@ from grounded.config import settings
 from grounded.ingest.chunk import chunk_document
 from grounded.ingest.chunk_structured import chunk_filing, count, split_rows
 from grounded.ingest.parse_structured import (Block, Filing, add_sections, as_plain_doc, count_header_rows,
-                                              docling_blocks, html_blocks, merge_header, parse, table_block, tidy)
+                                              docling_blocks, html_blocks, merge_header, parse, return_dollars,
+                                              table_block, tidy)
 
 RECORD = {"company": "3M", "fiscal_year": 2018}
 FIXTURE = Path("tests/fixtures/docling_3M_2018_p59_61.json")
@@ -68,6 +69,18 @@ def test_text_on_both_sides_of_a_long_table_does_not_claim_its_pages():
 
 
 # --- Tables ----------------------------------------------------------------------------
+
+def test_dot_leaders_are_dropped():
+    assert tidy("Net income............") == "Net income"
+    assert tidy("Trade payables . . . . . .") == "Trade payables"
+    assert tidy("Apple Inc. (U.S.)") == "Apple Inc. (U.S.)"
+
+
+def test_dollar_goes_back_to_its_own_number():
+    assert return_dollars(["Cash", "$689 $", "775"]) == ["Cash", "$689", "$775"]
+    assert return_dollars(["Tax", "- $", "(4) $", "-"]) == ["Tax", "-", "$(4)", "$-"]
+    assert return_dollars(["Amounts in $", "Notes"]) == ["Amounts in $", "Notes"]
+
 
 def test_tidy():
     assert [tidy(c) for c in ("$ 5,363", "$ ( 321 )", "60 %", "( 4 ) %", "Other (a)")] == \

@@ -50,10 +50,22 @@ _BULLET = re.compile(r"[•■●▪◦–—*-]|\(?\w{1,3}[.)]")
 
 
 def tidy(cell: str) -> str:
-    """One line, with $, brackets and % attached to their number: "$ ( 321 )" -> "$(321)"."""
-    cell = " ".join(cell.split())
+    """
+    One line, with $, brackets and % attached to their number: "$ ( 321 )" -> "$(321)".
+    Dot leaders ("Net income ........") are dropped.
+    """
+    cell = " ".join(re.sub(r"(\s*\.){4,}", " ", cell).split())
     cell = re.sub(r"([$(])\s+(?=[$(\d.])", r"\1", cell)
     return re.sub(r"(?<=\d)\s+(?=[)%])|(?<=\))\s+(?=%)", "", cell)
+
+
+def return_dollars(row: list[str]) -> list[str]:
+    """Docling often puts a column's $ at the end of the cell before it: "$689 $ | 775" -> "$689 | $775"."""
+    row = list(row)
+    for i, following in enumerate(row[1:]):
+        if row[i].endswith(" $") and re.match(r"[(\d.–—-]", following):
+            row[i], row[i + 1] = row[i][:-2], "$" + following
+    return row
 
 
 def is_figure(cell: str) -> bool:
@@ -125,8 +137,9 @@ def docling_table(item) -> tuple[list[list[str]], int]:
     for r, row in enumerate(item.data.grid):
         is_header = r == n_header and any(c.column_header and c.text.strip() for c in row)
         n_header += is_header
-        grid.append([tidy(c.text) if is_header or (c.start_row_offset_idx, c.start_col_offset_idx) == (r, i) else ""
-                     for i, c in enumerate(row)])
+        grid.append(return_dollars([
+            tidy(c.text) if is_header or (c.start_row_offset_idx, c.start_col_offset_idx) == (r, i) else ""
+            for i, c in enumerate(row)]))
     return grid, n_header or count_header_rows(grid)
 
 
