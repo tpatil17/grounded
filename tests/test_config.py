@@ -11,13 +11,14 @@ def test_the_naive_names_never_change():
 
 
 def test_every_configuration_has_its_own_index():
-    made = [Settings(_env_file=None, parser="structured", chunker=c, chunk_context=x).index_name
-            for c in ("fixed", "structure") for x in (False, True)]
+    made = [Settings(_env_file=None, **flags).index_name for flags in (
+        {}, {"parser": "structured"}, {"parser": "structured", "chunker": "structure"},
+        {"parser": "structured", "chunker": "structure", "chunk_context": True})]
     assert len(set(made)) == 4
 
 
 def test_structure_flags_need_the_structured_parser():
-    for flags in ({"chunker": "structure"}, {"chunk_context": True}):
+    for flags in ({"chunker": "structure"}, {"chunk_context": True}, {"parser": "structured", "chunk_context": True}):
         with pytest.raises(ValueError):
             Settings(_env_file=None, **flags)
 

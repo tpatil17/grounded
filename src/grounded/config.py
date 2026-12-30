@@ -108,8 +108,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _structure_needs_the_structured_parser(self) -> Settings:
-        if self.parser == "naive" and (self.chunker == "structure" or self.chunk_context):
-            raise ValueError("CHUNKER=structure and CHUNK_CONTEXT=on need PARSER=structured")
+        if self.chunker == "structure" and self.parser != "structured":
+            raise ValueError("CHUNKER=structure needs PARSER=structured")
+        if self.chunk_context and self.chunker != "structure":
+            raise ValueError("CHUNK_CONTEXT=on needs CHUNKER=structure, which knows each chunk's section")
         return self
 
     @property
