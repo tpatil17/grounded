@@ -51,7 +51,7 @@ One full run on C, all 135 questions, with 5 chunks shown to the answer model as
 
 18 questions became correct and 12 stopped being correct, so the gain in correct answers could be chance (p = 0.36). The answer model read about 1,660 tokens per question instead of 2,560, because C's chunks are smaller.
 
-Reproduce C with `make parse` (about 90 minutes on an M1 Pro, resumable), then `PARSER=structured CHUNKER=structure CHUNK_CONTEXT=on` in front of `make ingest` and `make eval-retrieval NAME=my_run`.
+C is the default, and its full run is `evals/baseline.json`. To build it, run `make parse` (about 90 minutes on an M1 Pro, resumable) and then `make ingest`. The naive path needs all three flags: `PARSER=naive CHUNKER=fixed CHUNK_CONTEXT=off`.
 
 ## Phase 2: hybrid retrieval and reranking
 
@@ -104,4 +104,4 @@ One full run on the winning configuration, all 135 questions. The judge is not c
 
 One question is worth 0.8 points, and the best configuration was picked on the same questions reported here. Latency excludes the API call that embeds a new question.
 
-Dense + rerank is the default. Reproduce any row by setting the flags, for example `RETRIEVAL_MODE=dense RERANK=off make eval-retrieval NAME=my_run` for the baseline, and build the table with `make ablation RUNS="run_a run_b"`.
+Dense + rerank is the default. Reproduce any row by setting the flags, for example `PARSER=naive CHUNKER=fixed CHUNK_CONTEXT=off RETRIEVAL_MODE=dense RERANK=off make eval-retrieval NAME=my_run` for the baseline of this phase, and build the table with `make ablation RUNS="run_a run_b"`.

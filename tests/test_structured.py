@@ -164,6 +164,7 @@ def test_text_chunks_never_cross_an_item_and_stay_within_the_limit():
 def test_the_context_line_names_company_year_and_item(monkeypatch):
     blocks = [Block("heading", "Item 1. Business"), Block("text", "We sell tape.")]
     add_sections(blocks)
+    monkeypatch.setattr(settings, "chunk_context", False)
     assert chunk_filing(Filing("D", blocks, None), RECORD)[0].context == ""
     monkeypatch.setattr(settings, "chunk_context", True)
     assert chunk_filing(Filing("D", blocks, None), RECORD)[0].context == "3M | fiscal 2018 | Item 1. Business"

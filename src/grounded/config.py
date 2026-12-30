@@ -31,10 +31,10 @@ class Settings(BaseSettings):
     results_dir: Path = Path("evals/results")
     baseline_path: Path = Path("evals/baseline.json")
 
-    # Ingestion. The defaults are the Phase 1 path; Phase 3 adds the others.
-    parser: Literal["naive", "structured"] = "naive"
-    chunker: Literal["fixed", "structure"] = "fixed"     # structure = split on sections, tables on their own
-    chunk_context: bool = False            # start each chunk with company, fiscal year and section
+    # Ingestion. The Phase 1 path is PARSER=naive CHUNKER=fixed CHUNK_CONTEXT=off.
+    parser: Literal["naive", "structured"] = "structured"
+    chunker: Literal["fixed", "structure"] = "structure"     # structure = split on sections, tables on their own
+    chunk_context: bool = True             # start each chunk with company, fiscal year and section
     parse_workers: int = 6
     chunk_tokens: int = 512
     chunk_overlap: int = 64
@@ -75,7 +75,7 @@ class Settings(BaseSettings):
     bm25_b: float = 0.75                   # how strongly long chunks are penalised
 
     # Reranker (local cross encoder)
-    rerank: bool = True                    # RERANK=on | off; off with dense is the Phase 1 baseline
+    rerank: bool = True                    # RERANK=on | off; off with dense is Phase 1 retrieval
     rerank_model: str = "Alibaba-NLP/gte-reranker-modernbert-base"
     rerank_revision: str = "f7481e6055501a30fb19d090657df9ec1f79ab2c"
     rerank_device: str = "mps"             # Apple GPU; "cpu" elsewhere
