@@ -4,7 +4,7 @@ A RAG system that answers questions over SEC 10-K filings with passage level cit
 
 ## Phase 3: structure aware parsing
 
-Same suite, 130 answerable questions. Retrieval is dense + rerank throughout; only the parsing and chunking change, one step at a time.
+Same suite, 130 answerable questions. Retrieval is dense + rerank in every row; only the parsing and chunking change, one step at a time.
 
 - **A, parser:** Docling for the PDFs and our own BeautifulSoup walk for the HTML. Tables become compact markdown. Same 512 token chunks as before.
 - **B, chunks:** A, but chunks follow sections, and each table is its own chunk with its heading and caption. Long tables are split by rows and repeat the header row.
@@ -51,7 +51,31 @@ One full run on C, all 135 questions, with 5 chunks shown to the answer model as
 
 18 questions became correct and 12 stopped being correct, so the gain in correct answers could be chance (p = 0.36). The answer model read about 1,660 tokens per question instead of 2,560, because C's chunks are smaller.
 
-C is the default, and its full run is `evals/baseline.json`. To build it, run `make parse` (about 90 minutes on an M1 Pro, resumable) and then `make ingest`. The naive path needs all three flags: `PARSER=naive CHUNKER=fixed CHUNK_CONTEXT=off`.
+C's parsing and chunking are the default. To build the index, run `make parse` (about 90 minutes on an M1 Pro, resumable) and then `make ingest`. The naive path needs all three flags: `PARSER=naive CHUNKER=fixed CHUNK_CONTEXT=off`.
+
+### Hybrid again, on the new chunks
+
+In Phase 2, hybrid + rerank was 2 questions behind dense + rerank. Many chunks did not name their company, so BM25 often returned the wrong one. The context line now names it, so both were measured again on C's chunks.
+
+| metric | dense + rerank | hybrid + rerank | change |
+|---|---|---|---|
+| recall@1 | 0.285 | 0.292 | +0.008 |
+| recall@5 | 0.654 | 0.715 | +0.062 |
+| recall@10 | 0.823 | 0.808 | -0.015 |
+| MRR | 0.447 | 0.461 | +0.014 |
+| evidence reached the reranker | 0.938 | 0.892 | -0.046 |
+| correct | 0.556 | 0.600 | +0.044 |
+| partially correct | 0.141 | 0.096 | -0.044 |
+| faithful | 0.990 | 1.000 | +0.010 |
+| citation accuracy | 0.600 | 0.631 | +0.031 |
+| declined an answerable question | 0.262 | 0.262 | 0.000 |
+
+- **Derived questions gained most:** recall@5 went from 0.536 to 0.652, and correct from 0.406 to 0.493.
+- **Neither gain is conclusive alone:** +11 / -3 at recall@5 (p = 0.06), and +9 / -3 correct answers (p = 0.15).
+- **It is not better everywhere.** Hybrid gets the evidence to the reranker slightly less often, and has one fewer correct answer on the own set.
+- **Known gap:** when a question names no year ("Who is Nike's CFO?"), an older filing can win.
+
+Hybrid + rerank is the default, and its full run is `evals/baseline.json`. `RETRIEVAL_MODE=dense` gives the dense path.
 
 ## Phase 2: hybrid retrieval and reranking
 
@@ -104,4 +128,4 @@ One full run on the winning configuration, all 135 questions. The judge is not c
 
 One question is worth 0.8 points, and the best configuration was picked on the same questions reported here. Latency excludes the API call that embeds a new question.
 
-Dense + rerank is the default. Reproduce any row by setting the flags, for example `PARSER=naive CHUNKER=fixed CHUNK_CONTEXT=off RETRIEVAL_MODE=dense RERANK=off make eval-retrieval NAME=my_run` for the baseline of this phase, and build the table with `make ablation RUNS="run_a run_b"`.
+Dense + rerank won this phase. Reproduce any row by setting the flags, for example `PARSER=naive CHUNKER=fixed CHUNK_CONTEXT=off RETRIEVAL_MODE=dense RERANK=off make eval-retrieval NAME=my_run` for the baseline of this phase, and build the table with `make ablation RUNS="run_a run_b"`.

@@ -4,7 +4,7 @@ search.py: the one entry point for retrieval. Reads the flags and runs the stage
   RETRIEVAL_MODE = dense | sparse | hybrid      which ranking to build
   RERANK         = on | off                     whether a cross encoder reorders it
 
-With RETRIEVAL_MODE=dense and RERANK=off this is exactly the Phase 1 baseline.
+With RETRIEVAL_MODE=dense and RERANK=off this is exactly the Phase 1 retrieval.
 """
 
 from __future__ import annotations

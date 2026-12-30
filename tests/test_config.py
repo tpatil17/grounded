@@ -12,6 +12,11 @@ def test_the_default_is_structured_chunks_with_context():
     assert (s.parser, s.chunker, s.chunk_context) == ("structured", "structure", True)
 
 
+def test_the_default_retrieval_is_hybrid_with_reranking():
+    s = Settings(_env_file=None)
+    assert (s.retrieval_mode, s.rerank) == ("hybrid", True)
+
+
 def test_the_naive_names_never_change():
     s = Settings(_env_file=None, **NAIVE)
     assert s.index_name == "naive_512_64_text-embedding-3-small_bm25v1"
