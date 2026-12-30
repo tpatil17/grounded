@@ -1,4 +1,4 @@
-.PHONY: setup fetch ingest eval eval-retrieval eval-smoke compare ablation test
+.PHONY: setup fetch parse ingest eval eval-retrieval eval-smoke compare ablation test
 
 # Paid steps print their cost and stop. Approve with YES=1, for example: make eval YES=1
 APPROVE = $(if $(YES),--yes,)
@@ -11,6 +11,9 @@ setup:            ## install dependencies, start Qdrant
 fetch:            ## download both corpora into data/raw/ (cached)
 	uv run python src/grounded/ingest/fetch.py
 	uv run python evals/golden/curate_financebench.py --download-pdfs
+
+parse:            ## run Docling on every PDF (about 3 hours, free, stops and resumes)
+	caffeinate -i uv run python -m grounded.ingest.run_docling
 
 ingest:           ## parse, chunk, embed and index
 	uv run python -m grounded.ingest.index $(APPROVE)

@@ -7,6 +7,7 @@ below. Any field can be overridden, for example: CHUNK_TOKENS=256 make ingest
 
 from __future__ import annotations
 
+from importlib.metadata import version
 from pathlib import Path
 from typing import Literal
 
@@ -40,7 +41,17 @@ class Settings(BaseSettings):
     chunk_tokenizer: str = "cl100k_base"   # the tokenizer of text-embedding-3-*
     table_max_tokens: int = 512            # structure chunker: larger tables are split by rows
     section_min_tokens: int = 128          # structure chunker: shorter sections join the next one
-    parse_version: str = "v1"              # change it when the structured parser changes
+    parse_version: str = "v1"              # change it when the rules in parse_structured.py change
+
+    # Docling (PDF tables and headings). Changing any of these means parsing every PDF again.
+    docling_table_mode: Literal["accurate", "fast"] = "accurate"
+    docling_device: str = "mps"            # layout model only; Docling runs the table model on the CPU
+    docling_workers: int = 2               # processes, about 1.3 GB each
+    docling_threads: int = 4               # per process
+    docling_layout_repo: str = "docling-project/docling-layout-heron"
+    docling_layout_revision: str = "8f39ad3c0b4c58e9c2d2c84a38465abf757272d8"
+    docling_table_repo: str = "docling-project/docling-models"
+    docling_table_revision: str = "fc0f2d45e2218ea24bce5045f58a389aed16dc23"
 
     # Embeddings
     embedding_model: str = "text-embedding-3-small"
@@ -122,9 +133,9 @@ class Settings(BaseSettings):
         return self.processed_dir / f"chunks_{self.chunk_set}.jsonl"
 
     @property
-    def parsed_dir(self) -> Path:
-        """One JSON per filing from the structured parser, so parsing can stop and resume."""
-        return self.processed_dir / "parsed" / self.parse_version
+    def docling_dir(self) -> Path:
+        """Docling's full output, one JSON per PDF, so parsing can stop and resume."""
+        return self.processed_dir / f"docling_{version('docling')}_{self.docling_table_mode}"
 
     def cost(self, model: str, input_tokens: int, output_tokens: int = 0, tier: str = "") -> float:
         key = f"{model}:{tier}" if f"{model}:{tier}" in self.prices else model
