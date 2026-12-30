@@ -34,6 +34,23 @@ What this shows:
 - **Showing the reranker the chunk ID,** which names the company and year, accounts for about 8 of the 21 points.
 - **The cost is latency:** about 3 seconds per question on an Apple M1 Pro.
 
+### Answers: baseline against dense + rerank
+
+One full run on the winning configuration, all 135 questions. The judge is not calibrated until Phase 5.
+
+| metric | baseline | dense + rerank | change |
+|---|---|---|---|
+| recall@5 | 0.377 | 0.585 | +0.208 |
+| MRR | 0.215 | 0.423 | +0.208 |
+| correct | 0.363 | 0.511 | +0.148 |
+| partially correct | 0.044 | 0.096 | +0.052 |
+| faithful | 0.964 | 0.940 | -0.025 |
+| citation accuracy | 0.466 | 0.539 | +0.073 |
+| declined an answerable question | 0.569 | 0.362 | -0.208 |
+| declined an unanswerable question | 1.000 | 1.000 | 0.000 |
+
+25 questions became correct and 5 stopped being correct. Faithfulness is measured on answered questions only: 5 of 83 answers were judged unfaithful, against 2 of 56 before. Four of the five are derived questions, which need a calculation.
+
 One question is worth 0.8 points, and the best configuration was picked on the same questions reported here. Latency excludes the API call that embeds a new question.
 
 Reproduce a row with, for example, `RETRIEVAL_MODE=dense RERANK=on make eval-retrieval NAME=my_run`, and build the table with `make ablation RUNS="run_a run_b"`.
