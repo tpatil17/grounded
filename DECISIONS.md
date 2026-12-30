@@ -65,7 +65,7 @@ Written by me, not by Claude Code. One entry per real choice. Keep each one shor
 
 ### D004: Reranker
 - **Phase:** 2
-- **Decision:** A local reranker gte-reranker-modernbert-base pinned revision, reads the top 50 and sees chunk IDs; on by default
+- **Decision:** A local reranker gte-reranker-modernbert-base pinned revision, reads the top 50 and sees chunk IDs; on by default. The local model size is small enough to run locally avoiding extra costs.
 - **Alternatives:** Voyage rerank-3 API, bge-reranker-v2-m3 (neither tested); no reranker
 - **Evidence:** recall@5 0.377 → 0.585 (0.508 without IDs); correct 0.363 → 0.511
 - **Tradeoffs:** About 3 s per question on an M1 Pro, and adds torch
