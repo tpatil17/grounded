@@ -53,4 +53,4 @@ One full run on the winning configuration, all 135 questions. The judge is not c
 
 One question is worth 0.8 points, and the best configuration was picked on the same questions reported here. Latency excludes the API call that embeds a new question.
 
-Reproduce a row with, for example, `RETRIEVAL_MODE=dense RERANK=on make eval-retrieval NAME=my_run`, and build the table with `make ablation RUNS="run_a run_b"`.
+Dense + rerank is the default. Reproduce any row by setting the flags, for example `RETRIEVAL_MODE=dense RERANK=off make eval-retrieval NAME=my_run` for the baseline, and build the table with `make ablation RUNS="run_a run_b"`.

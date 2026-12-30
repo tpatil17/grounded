@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     bm25_b: float = 0.75                   # how strongly long chunks are penalised
 
     # Reranker (local cross encoder)
-    rerank: bool = False                   # RERANK=on | off
+    rerank: bool = True                    # RERANK=on | off; off with dense is the Phase 1 baseline
     rerank_model: str = "Alibaba-NLP/gte-reranker-modernbert-base"
     rerank_revision: str = "f7481e6055501a30fb19d090657df9ec1f79ab2c"
     rerank_device: str = "mps"             # Apple GPU; "cpu" elsewhere
