@@ -62,3 +62,27 @@ Written by me, not by Claude Code. One entry per real choice. Keep each one shor
 - **Evidence:** `evals/baseline.json`, combined: recall@5 0.38, recall@10 0.55, MRR 0.22, correct 0.36, faithful 0.96, abstained on 57% of answerable questions. By source: own core recall@5 0.67, FinanceBench core 0.44, FinanceBench derived 0.26.
 - **Tradeoff:** Only 5 of the 10 retrieved chunks reach the model, so a relevant chunk at ranks 6 to 10 is counted by recall@10 but never seen. This is the gap Phase 2 targets.
 - **Would revisit if:** Phase 2 shows the gap is better closed by raising `generation_k` than by reranking (weighed against the extra prompt tokens).
+
+### D004: Reranker
+- **Phase:** 2
+- **Decision:** A local reranker gte-reranker-modernbert-base pinned revision, reads the top 50 and sees chunk IDs; on by default
+- **Alternatives:** Voyage rerank-3 API, bge-reranker-v2-m3 (neither tested); no reranker
+- **Evidence:** recall@5 0.377 → 0.585 (0.508 without IDs); correct 0.363 → 0.511
+- **Tradeoffs:** About 3 s per question on an M1 Pro, and adds torch
+- **Revisit if:** Latency matters (Phase 7), or CI on CPU is too slow (Phase 6)
+
+### D005: Dense, not hybrid
+- **Phase:** 2
+- **Decision:** Dense candidates feed the reranker; BM25 and RRF stay behind flags
+- **Alternatives:** Rerank + Hybrid
+- **Evidence:** recall@5 0.585 vs 0.569, only 2 questions apart; without reranking, hybrid 0.346 vs dense 0.377
+- **Tradeoffs:** Hybrid did better on the self written 18 questions (0.889 vs 0.778)
+- **Revisit if:** Phase 3 adds company and year to chunks
+
+### D006: BM25 inside Qdrant
+- **Phase:** 2
+- **Decision:** Sparse vectors on the same points as dense, with our own tokenizer
+- **Alternatives:** rank_bm25 in memory (not tested)
+- **Evidence:** Qdrant's scores match BM25 computed in Python; 0 hash collisions
+- **Tradeoffs:** A tokenizer change means a new index
+- **Revisit if:** Phase 4 needs word statistics kept separate per team
