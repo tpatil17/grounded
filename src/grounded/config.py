@@ -61,7 +61,7 @@ class Settings(BaseSettings):
 
     # Retrieval
     qdrant_url: str = "http://localhost:6333"
-    retrieval_mode: Literal["dense", "sparse", "hybrid"] = "dense"
+    retrieval_mode: Literal["dense", "sparse", "hybrid"] = "hybrid"
     retrieval_k: int = 10                  # how many chunks are ranked and scored
     generation_k: int = 5                  # how many of those the LLM reads
     candidate_k: int = 50                  # how deep hybrid fuses, and how many chunks the reranker reads
