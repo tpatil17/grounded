@@ -5,11 +5,12 @@ import pytest
 from evals.metrics import candidate_recall
 from grounded.config import Settings, settings
 from grounded.retrieve import bm25, dense, rerank, search, sparse
+from grounded.retrieve.acl import principal_named
 from grounded.retrieve.hybrid import rrf
 
 
 def ranking(*ids):
-    return [{"chunk_id": cid, "text": cid.lower(), "score": 0.0} for cid in ids]
+    return [{"chunk_id": cid, "text": cid.lower(), "score": 0.0, "groups": ["public"]} for cid in ids]
 
 
 def ids(chunks):
@@ -118,7 +119,7 @@ def stubs(monkeypatch):
     """Fake searches that record how many chunks they were asked for."""
     asked = {}
     def fake(name, *found):
-        def retrieve(question, k):
+        def retrieve(question, k, allowed):
             asked[name] = k
             return ranking(*found)[:k]
         return retrieve
@@ -138,7 +139,7 @@ def stubs(monkeypatch):
 def test_flags_pick_the_stages(monkeypatch, stubs, mode, reranked, expected, asked):
     monkeypatch.setattr(settings, "retrieval_mode", mode)
     monkeypatch.setattr(settings, "rerank", reranked)
-    found = search.search("q", 2)
+    found = search.search(principal_named("benchmark"), "q", 2)
     assert ids(found.chunks) == expected and stubs == asked
     assert (found.candidates is not None) == reranked
     assert ("rerank" in found.seconds) == reranked
