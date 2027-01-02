@@ -17,7 +17,8 @@ Update this section at the end of every phase.
 - **Phase 0 (done):** corpus and evaluation suite. 15 EDGAR 10-Ks (5 companies, fiscal 2024 to 2026, HTML) plus 64 FinanceBench 10-Ks (31 companies, 2015 to 2023, PDF). Suite `grounded_10k_v1.jsonl`: 135 items (23 own, 112 FinanceBench), see `evals/suite/SUITE.md`.
 - **Phase 1 (done):** naive baseline and eval harness. 19,708 chunks (2,027 from HTML, 17,681 from PDFs). Dense only, combined: recall@5 0.38, recall@10 0.55, MRR 0.22, correct 0.36, faithful 0.96, declined 57% of answerable questions. Run: `evals/baseline.json` (made before the Phase 1 commit, so `git_dirty` is true; `dense_gate` reproduced its retrieval numbers exactly on a clean commit).
 - **Phase 2 (done):** BM25, RRF fusion and cross encoder reranking, all behind flags. Default is now **dense + rerank**. Combined: recall@5 0.58, recall@10 0.72, MRR 0.42, correct 0.51, faithful 0.94, declined 36% of answerable questions. BM25 alone and hybrid without reranking were worse than dense; hybrid + rerank tied dense + rerank within 2 questions. Showing the reranker the chunk ID (company and year) was worth about 8 of the 21 recall@5 points. Cost: about 3 s of reranking per question on an M1 Pro. Reference run for Phase 3: `evals/results/20261230T005700Z_phase2_dense_rerank.json`. Full table in `README.md`.
-- **Phase 3 (next):** structure aware parsing (Docling), so tables keep their rows, columns and headings. Current weak spots with dense + rerank: FinanceBench table questions recall@5 0.67 and correct 0.62; FinanceBench derived recall@5 0.51 and correct 0.33. FinanceBench qualitative recall@5 fell from 0.75 to 0.58 with reranking (recall@10 rose to 0.92), which is worth watching. Hold retrieval at dense + rerank while parsing changes.
+- **Phase 3 (done):** structure aware parsing, then hybrid retrieval, all behind flags. Docling 2.159.2 for PDFs, own BeautifulSoup parser for HTML, section and table chunks, and a context line with company, fiscal year and section (31,288 chunks, mean 317 tokens). Default is now **structured chunks with context + hybrid + rerank**. Combined: recall@5 0.72, recall@10 0.81, MRR 0.46, correct 0.60, faithful 1.00, declined 26% of answerable questions. The parser alone was not a clear win; the context line did most of the work. Weak spots: derived questions (recall@5 0.65, correct 0.49), and questions that name no year, where an older filing can win. Baseline run: `evals/results/20261230T194802Z_p3_c_hybrid_full.json`. Full tables in `README.md`.
+- **Phase 4 (next):** access control enforced at retrieval time. Decide whether BM25 word statistics must be kept separate per team (see D006).
 ## Working rules
 
 1. **Evals first.** Before building a feature, make sure the eval harness can measure it. If a metric for the feature does not exist yet, add it first.
@@ -60,6 +61,9 @@ What is actually in use. Change a line here only when a DECISIONS.md entry chang
 - LLM client: `src/grounded/llm/client.py`, one `complete()` for both providers, every finished reply cached on disk by a hash of the full request
 - Later phases: Docling for structure aware parsing (Phase 3), FastAPI (Phase 7), OpenTelemetry with Arize Phoenix (Phase 7)
 - Tests: pytest (`test_ingest`, `test_metrics`, `test_generate`, `test_retrieve`). CI: GitHub Actions (Phase 6)
+- Parsing (default): Docling 2.159.2 for PDFs (`make parse`, OCR off, output saved per filing), own BeautifulSoup parser for EDGAR HTML. Tables become compact markdown. The naive parser stays behind `PARSER=naive CHUNKER=fixed CHUNK_CONTEXT=off`
+- Chunking (default): split on sections, up to 512 tokens; each table is its own chunk, split by rows with the header repeated; first line names company, fiscal year and section
+- `RETRIEVAL_MODE=hybrid` is the default; `dense` and `sparse` stay behind the flag
 
 ## Commands
 
@@ -76,6 +80,8 @@ Keep the Makefile current. Paid steps print their cost and stop unless approved 
 - Flags go in front of any command, for example `RETRIEVAL_MODE=hybrid RERANK=off make eval-retrieval NAME=p2_hybrid`. `RETRIEVAL_MODE=dense RERANK=off` is the Phase 1 baseline
 - `make test`: pytest
 - To replace the baseline (clean commit only): `uv run python -m evals.run_eval --run-name <name> --yes --save-baseline`
+- `make parse`: run Docling on the PDFs (about 90 minutes, resumable). Needed before `make ingest`
+- Phase 1 baseline: `PARSER=naive CHUNKER=fixed CHUNK_CONTEXT=off RETRIEVAL_MODE=dense RERANK=off`
 
 Results go to `evals/results/<timestamp>_<run_name>.json` with the git commit, dirty flag, suite hash, chunks hash and full config.
 

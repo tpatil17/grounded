@@ -78,6 +78,7 @@ Written by me, not by Claude Code. One entry per real choice. Keep each one shor
 - **Evidence:** recall@5 0.585 vs 0.569, only 2 questions apart; without reranking, hybrid 0.346 vs dense 0.377
 - **Tradeoffs:** Hybrid did better on the self written 18 questions (0.889 vs 0.778)
 - **Revisit if:** Phase 3 adds company and year to chunks
+- **Status:** Replaced by D010 in Phase 3
 
 ### D006: BM25 inside Qdrant
 - **Phase:** 2
@@ -86,3 +87,35 @@ Written by me, not by Claude Code. One entry per real choice. Keep each one shor
 - **Evidence:** Qdrant's scores match BM25 computed in Python; 0 hash collisions
 - **Tradeoffs:** A tokenizer change means a new index
 - **Revisit if:** Phase 4 needs word statistics kept separate per team
+
+### D007: Docling for PDFs, our own parser for HTML
+- **Phase:** 3
+- **Decision:** Docling 2.159.2 parses the PDFs (accurate table mode, OCR off, pinned model revisions). A small BeautifulSoup parser handles the EDGAR HTML. Both write tables as compact markdown
+- **Alternatives:** Docling for everything (not tested); Docling's fast table mode, about half the time but it put some numbers in the wrong rows
+- **Evidence:** 0.84% of the numbers pypdf sees are missing across 10,757 pages; 96.2% of 57,067 table rows have their numbers in the same order as pypdf. The HTML filings have no header or heading tags, so Docling would have to guess too
+- **Tradeoffs:** 86 minutes to parse on an M1 Pro, a large dependency, and two parsers to maintain. A few table cells are still merged or blank
+- **Revisit if:** New filings are scanned (OCR needed), or parsing has to run often
+
+### D008: Section and table chunks with a context line
+- **Phase:** 3
+- **Decision:** Chunks follow sections, each table is its own chunk (long ones split by rows, header repeated), and every chunk starts with company, fiscal year and section
+- **Alternatives:** Structured parser with the old 512 token chunks (A); the new chunks without the context line (B)
+- **Evidence:** With dense + rerank, recall@5 0.585 → 0.654 (A 0.623, B 0.608), recall@10 0.715 → 0.823, table questions recall@5 0.690 → 0.897, correct 0.511 → 0.556
+- **Tradeoffs:** 58% more chunks. Recall@1 on derived questions fell from 0.203 to 0.159. The gains at recall@5 (p = 0.21) and in correct answers (p = 0.36) could be chance; recall@10 is firmer (p = 0.02)
+- **Revisit if:** Derived questions stay weak because the two statements they need are now in separate chunks
+
+### D009: Recall at a fixed token budget
+- **Phase:** 3
+- **Decision:** Report recall within 2,560 tokens (5 chunks of 512) next to recall@5
+- **Alternatives:** recall@5 alone
+- **Evidence:** recall@5 favours big chunks, which show more text. B looks worse than A at recall@5 (0.608 vs 0.623) but better at equal tokens (0.662 vs 0.623)
+- **Tradeoffs:** One more number to explain, and the answer model still reads 5 chunks, not 2,560 tokens (about 1,660 with the new chunks)
+- **Revisit if:** `generation_k` changes. 8 chunks would roughly match the old reading budget (not tested)
+
+### D010: Hybrid, not dense (replaces D005)
+- **Phase:** 3
+- **Decision:** BM25 and dense, combined with RRF, feed the reranker by default. Dense stays behind `RETRIEVAL_MODE=dense`
+- **Alternatives:** Keep dense + rerank
+- **Evidence:** On the new chunks, recall@5 0.654 → 0.715 (+11 / -3 questions, p = 0.06) and correct 0.556 → 0.600 (+9 / -3, p = 0.15). Derived questions gained most: correct 0.406 → 0.493. In Phase 2, before chunks named their company, hybrid was 2 questions behind
+- **Tradeoffs:** Less evidence reaches the reranker (0.892 vs 0.938), one fewer correct answer on my own set, and it was chosen on the same questions it is reported on
+- **Revisit if:** Phase 4 needs BM25 word statistics kept separate per team (see D006), or new questions do not show the gain
