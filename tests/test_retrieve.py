@@ -84,7 +84,7 @@ def test_ties_at_the_cutoff_go_to_the_smaller_chunk_id(monkeypatch):
     def fake(stored):
         query = lambda *_, limit, **__: Hit(points=stored[:limit])
         monkeypatch.setattr(dense, "_client", lambda: Hit(query_points=query))
-        return ids(dense.top_chunks(2, acl_filter(["public"])))
+        return ids(dense.top_chunks(2, acl_filter(["public"]), 1e-5))
     hit = lambda cid, score: Hit(payload={"chunk_id": cid}, score=score)
     tied = [hit(cid, 5.0 + n * 1e-7) for n, cid in enumerate("FBECDA")][::-1]
     assert fake([hit("Z", 9.0), *tied, hit("Y", 1.0)]) == ["Z", "A"]

@@ -70,7 +70,10 @@ class Settings(BaseSettings):
     rrf_k: int = 60                        # the constant in 1 / (k + rank)
     recall_token_budget: int = 2560        # eval only: 5 x 512, the text the answer model reads at baseline
 
-    score_tie: float = 1e-5                # closer scores are a tie, ordered by chunk ID; float32 noise is about 1e-6
+    # Closer scores are a tie, ordered by chunk ID. BM25 needs more room: its float32 rounding noise
+    # reaches 8e-6, while cosine scores are exact but sit much closer together.
+    dense_tie: float = 1e-5
+    sparse_tie: float = 3e-5
 
     # BM25. Changing the tokenizer or these values means a new sparse_version and a new `make ingest`.
     sparse_vector_name: str = "bm25"

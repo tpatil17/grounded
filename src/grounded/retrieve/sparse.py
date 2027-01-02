@@ -21,7 +21,7 @@ def retrieve(question: str, k: int, allowed: models.Filter) -> list[dict]:
     """
     vector = question_vector(question)
     return top_chunks(
-        k, allowed,
+        k, allowed, settings.sparse_tie,
         query=models.SparseVector(indices=list(vector), values=list(vector.values())),
         using=settings.sparse_vector_name,
         search_params=models.SearchParams(exact=True, idf=models.IdfCorpusParams(corpus=require_filter(allowed))),
