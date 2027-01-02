@@ -5,7 +5,7 @@ import pytest
 from evals.metrics import candidate_recall
 from grounded.config import Settings, settings
 from grounded.retrieve import bm25, dense, rerank, search, sparse
-from grounded.retrieve.acl import principal_named
+from grounded.retrieve.acl import acl_filter, principal_named
 from grounded.retrieve.hybrid import rrf
 
 
@@ -74,6 +74,22 @@ def test_qdrant_scores_equal_bm25_computed_by_hand():
             total += idf * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * len(doc) / average))
         return total
     assert {h.id: pytest.approx(h.score, rel=1e-4) for h in hits} == {n: score(d) for n, d in enumerate(docs)}
+
+
+# --- Ties ---------------------------------------------------------------------------
+
+def test_ties_at_the_cutoff_go_to_the_smaller_chunk_id(monkeypatch):
+    """Qdrant's own order for equal scores depends on the whole collection."""
+    from types import SimpleNamespace as Hit
+    def fake(stored):
+        query = lambda *_, limit, **__: Hit(points=stored[:limit])
+        monkeypatch.setattr(dense, "_client", lambda: Hit(query_points=query))
+        return ids(dense.top_chunks(2, acl_filter(["public"])))
+    hit = lambda cid, score: Hit(payload={"chunk_id": cid}, score=score)
+    tied = [hit(cid, 5.0 + n * 1e-7) for n, cid in enumerate("FBECDA")][::-1]
+    assert fake([hit("Z", 9.0), *tied, hit("Y", 1.0)]) == ["Z", "A"]
+    assert fake([hit("Z", 9.0), *tied[::-1]]) == ["Z", "A"]
+    assert fake([hit("Z", 9.0)]) == ["Z"] and fake([]) == []
 
 
 # --- RRF --------------------------------------------------------------------------

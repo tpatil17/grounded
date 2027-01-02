@@ -70,6 +70,8 @@ class Settings(BaseSettings):
     rrf_k: int = 60                        # the constant in 1 / (k + rank)
     recall_token_budget: int = 2560        # eval only: 5 x 512, the text the answer model reads at baseline
 
+    score_tie: float = 1e-5                # closer scores are a tie, ordered by chunk ID; float32 noise is about 1e-6
+
     # BM25. Changing the tokenizer or these values means a new sparse_version and a new `make ingest`.
     sparse_vector_name: str = "bm25"
     sparse_version: str = "bm25v1"
