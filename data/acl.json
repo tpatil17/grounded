@@ -85,6 +85,14 @@
     "VERIZON_2022_10K": ["public"],
     "WALMART_2018_10K": ["public"],
     "WALMART_2019_10K": ["public"],
-    "WALMART_2020_10K": ["public"]
+    "WALMART_2020_10K": ["public"],
+    "AAPL_2026_NOTE_01": ["team_a"],
+    "AAPL_2026_NOTE_02": ["team_a"],
+    "MSFT_2026_NOTE_01": ["team_a"],
+    "MSFT_2026_NOTE_02": ["team_a"],
+    "NVDA_2026_NOTE_01": ["team_b"],
+    "NVDA_2026_NOTE_02": ["team_b"],
+    "COST_2026_NOTE_01": ["team_b"],
+    "NKE_2026_NOTE_01": ["team_b"]
   }
 }

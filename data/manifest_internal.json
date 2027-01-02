@@ -1,1 +1,82 @@
-[]
+[
+  {
+    "doc_id": "AAPL_2026_NOTE_01",
+    "source": "internal",
+    "ticker": "AAPL",
+    "company_name": "Apple Inc.",
+    "fiscal_year": 2026,
+    "form": "internal note",
+    "team": "team_a",
+    "local_path": "data/internal/team_a/AAPL_2026_NOTE_01.md"
+  },
+  {
+    "doc_id": "AAPL_2026_NOTE_02",
+    "source": "internal",
+    "ticker": "AAPL",
+    "company_name": "Apple Inc.",
+    "fiscal_year": 2026,
+    "form": "internal note",
+    "team": "team_a",
+    "local_path": "data/internal/team_a/AAPL_2026_NOTE_02.md"
+  },
+  {
+    "doc_id": "MSFT_2026_NOTE_01",
+    "source": "internal",
+    "ticker": "MSFT",
+    "company_name": "MICROSOFT CORP",
+    "fiscal_year": 2026,
+    "form": "internal note",
+    "team": "team_a",
+    "local_path": "data/internal/team_a/MSFT_2026_NOTE_01.md"
+  },
+  {
+    "doc_id": "MSFT_2026_NOTE_02",
+    "source": "internal",
+    "ticker": "MSFT",
+    "company_name": "MICROSOFT CORP",
+    "fiscal_year": 2026,
+    "form": "internal note",
+    "team": "team_a",
+    "local_path": "data/internal/team_a/MSFT_2026_NOTE_02.md"
+  },
+  {
+    "doc_id": "NVDA_2026_NOTE_01",
+    "source": "internal",
+    "ticker": "NVDA",
+    "company_name": "NVIDIA CORP",
+    "fiscal_year": 2026,
+    "form": "internal note",
+    "team": "team_b",
+    "local_path": "data/internal/team_b/NVDA_2026_NOTE_01.md"
+  },
+  {
+    "doc_id": "NVDA_2026_NOTE_02",
+    "source": "internal",
+    "ticker": "NVDA",
+    "company_name": "NVIDIA CORP",
+    "fiscal_year": 2026,
+    "form": "internal note",
+    "team": "team_b",
+    "local_path": "data/internal/team_b/NVDA_2026_NOTE_02.md"
+  },
+  {
+    "doc_id": "COST_2026_NOTE_01",
+    "source": "internal",
+    "ticker": "COST",
+    "company_name": "COSTCO WHOLESALE CORP /NEW",
+    "fiscal_year": 2026,
+    "form": "internal note",
+    "team": "team_b",
+    "local_path": "data/internal/team_b/COST_2026_NOTE_01.md"
+  },
+  {
+    "doc_id": "NKE_2026_NOTE_01",
+    "source": "internal",
+    "ticker": "NKE",
+    "company_name": "NIKE, Inc.",
+    "fiscal_year": 2026,
+    "form": "internal note",
+    "team": "team_b",
+    "local_path": "data/internal/team_b/NKE_2026_NOTE_01.md"
+  }
+]
