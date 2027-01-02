@@ -34,7 +34,7 @@ from grounded.generate.citations import abstained, cited_ids
 from grounded.generate.prompt import SYSTEM, build_user_prompt
 from grounded.llm.client import LLMResult
 from grounded.llm.embeddings import embed
-from grounded.retrieve.acl import Principal, allowed_groups, document_groups, principal_named
+from grounded.retrieve.acl import Principal, allowed_groups, document_groups, load_acl, principal_named
 from grounded.retrieve.search import search
 
 # Rough output sizes, used only for the cost estimate printed before a run.
@@ -51,6 +51,27 @@ def load_suite(smoke: bool) -> list[dict]:
         keep = set(json.loads(settings.smoke_path.read_text()))
         items = [i for i in items if i["id"] in keep]
     return items
+
+
+def mark_restricted(items: list[dict], principal: Principal) -> None:
+    """
+    Set item["restricted"]: True if this principal may not read what the answer needs.
+    `tenants` lists the groups that can answer; empty means everyone.
+
+    Stops if `tenants` disagrees with data/acl.json. A typo there would otherwise turn
+    a real miss into a correct refusal.
+    """
+    groups, known = set(allowed_groups(principal)), set(load_acl()["groups"])
+    for item in items:
+        tenants = set(item["tenants"])
+        if not tenants <= known:
+            raise ValueError(f"{item['id']}: unknown groups in tenants: {sorted(tenants - known)}")
+        item["restricted"] = bool(tenants) and not tenants & groups
+        documents = {e["doc_id"] for e in item["evidence"]}
+        readable = all(groups & set(document_groups(d)) for d in documents)
+        if documents and readable == item["restricted"]:
+            raise ValueError(f"{item['id']}: tenants {sorted(tenants)} and {settings.acl_path} disagree on "
+                             f"whether {principal.user_id} can read {sorted(documents)}")
 
 
 def load_chunks_by_doc(principal: Principal) -> dict[str, list[dict]]:
@@ -83,8 +104,8 @@ def run_retrieval(principal: Principal, items: list[dict]) -> tuple[list[dict], 
         chunks = retrieved[item["id"]] = found.chunks[:settings.retrieval_k]
         if settings.rerank and n % 20 == 0:
             print(f"  searched {n}/{len(items)}", flush=True)
-        scores = None                          # unanswerable questions have nothing to find
-        if item["evidence"]:
+        scores = None                          # unanswerable and restricted questions have nothing to find
+        if item["evidence"] and not item["restricted"]:
             scores = metrics.retrieval_scores(chunks, item["evidence"])
             scores["recall@budget"] = metrics.recall_within(found.chunks, item["evidence"],
                                                             settings.recall_token_budget)
@@ -92,7 +113,7 @@ def run_retrieval(principal: Principal, items: list[dict]) -> tuple[list[dict], 
             scores["candidate_recall"] = metrics.candidate_recall(found.candidates, item["evidence"])
         results.append({
             "id": item["id"], "source": item["source"], "split": item["split"],
-            "answer_type": item["answer_type"], "question": item["question"],
+            "answer_type": item["answer_type"], "restricted": item["restricted"], "question": item["question"],
             "retrieved": [{"chunk_id": c["chunk_id"], "score": round(c["score"], 4)} for c in chunks],
             "shown_tokens": sum(c["n_tokens"] for c in chunks[:settings.generation_k]),
             "retrieval_s": round(seconds, 4),
@@ -110,7 +131,7 @@ def estimate_cost(items: list[dict], retrieved: dict) -> tuple[int, float]:
     prompt = sum(len(enc.encode(SYSTEM + build_user_prompt(
         i["question"], retrieved[i["id"]][:settings.generation_k]), disallowed_special=()))
         for i in items)
-    judged = sum(1 for i in items if i["evidence"])
+    judged = sum(1 for i in items if i["evidence"] and not i["restricted"])
     cost = settings.cost(settings.answer_model, prompt, EST_ANSWER_OUTPUT * len(items),
                          settings.answer_service_tier)
     cost += settings.cost(settings.judge_model, int(prompt * CLAUDE_TOKEN_FACTOR),
@@ -132,7 +153,7 @@ def grade(item: dict, chunks: list[dict]) -> dict:
     out = {"answer": reply.text, "abstained": declined, "cited": cited, "answer_usage": usage(reply),
            "citation_accuracy": None, "faithful": None, "judge_reason": None, "judge_usage": None}
 
-    if not item["evidence"]:                   # unanswerable: right only if it declined
+    if item["restricted"] or not item["evidence"]:     # no access, or unanswerable: right only if it declined
         out["verdict"] = "correct" if declined else "incorrect"
     elif declined:                             # answerable, but it gave up: no judge needed
         out["verdict"] = "incorrect"
@@ -214,6 +235,7 @@ def main() -> int:
         ap.error(str(error))
 
     items = load_suite(args.smoke)
+    mark_restricted(items, principal)
     results, retrieved = run_retrieval(principal, items)
 
     if not args.retrieval_only:

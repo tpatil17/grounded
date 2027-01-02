@@ -43,6 +43,11 @@ def compare(a: dict, b: dict) -> str:
     return table(["group", "metric", "A", "B", "change"], rows)
 
 
+def questions(run: dict) -> tuple:
+    """What a run was scored on. Two principals can answer different parts of one suite."""
+    return run["suite_sha256"], run["smoke"], frozenset(i["id"] for i in run["items"] if i.get("restricted"))
+
+
 def differences(a: dict, b: dict) -> list[str]:
     """Questions whose ranking, scores or metrics are not identical in both runs."""
     fields = ("retrieved", "shown_tokens", "retrieval")
@@ -59,7 +64,7 @@ def main() -> int:
     for label, run in (("A", a), ("B", b)):
         who = run.get("principal", {}).get("user_id", "none")      # runs before Phase 4 had no principal
         print(f"{label}: {run['run_name']} ({run['timestamp']}, {run['mode']}, {run['suite']}, principal {who})")
-    if (a["suite_sha256"], a["smoke"]) != (b["suite_sha256"], b["smoke"]):
+    if questions(a) != questions(b):
         print("WARNING: these runs used different questions, so the changes are not comparable.")
     keys = [*a["config"], *(k for k in b["config"] if k not in a["config"])]     # newer runs have more settings
     changed = [k for k in keys if a["config"].get(k) != b["config"].get(k)]

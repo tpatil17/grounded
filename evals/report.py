@@ -4,7 +4,7 @@ from __future__ import annotations
 
 RETRIEVAL = ["recall@1", "recall@5", "recall@10", "mrr", "recall@budget", "all_found@10", "candidate_recall", "ceiling"]
 GENERATION = ["correct", "partial", "faithful", "citation_accuracy",
-              "abstained_unanswerable", "abstained_answerable"]
+              "abstained_unanswerable", "abstained_answerable", "abstained_restricted"]
 
 
 def fmt(value: float | None) -> str:

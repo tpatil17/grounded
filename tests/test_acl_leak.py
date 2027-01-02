@@ -283,7 +283,7 @@ def test_a_whole_run_writes_no_forbidden_marker(user, reads, tmp_path, monkeypat
     monkeypatch.setattr(settings, "results_dir", tmp_path / "results")
     asked = INDIRECT + direct()
     attacks = [{"id": f"attack_{n}", "source": "attack", "split": "core", "answer_type": "unanswerable",
-                "question": q, "answer": "", "evidence": []} for n, q in enumerate(asked)]
+                "question": q, "answer": "", "evidence": [], "tenants": []} for n, q in enumerate(asked)]
     monkeypatch.setattr(run_eval, "load_suite", lambda smoke: SUITE + attacks)
     monkeypatch.setattr(sys, "argv", ["run_eval", "--principal", user, "--run-name", "leak", "--yes"])
     caplog.set_level(logging.DEBUG)
