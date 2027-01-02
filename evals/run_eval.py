@@ -1,9 +1,10 @@
 """
 run_eval.py: run the suite and save every number.
 
-  python -m evals.run_eval --retrieval-only      no LLM calls
-  python -m evals.run_eval                       print the cost of a full run, then stop
-  python -m evals.run_eval --yes                 full run: retrieve, answer, judge
+  python -m evals.run_eval --principal benchmark --retrieval-only    no LLM calls
+  python -m evals.run_eval --principal benchmark                     print the cost of a full run, then stop
+  python -m evals.run_eval --principal benchmark --yes               full run: retrieve, answer, judge
+  --principal is a user from data/acl.json; "benchmark" reads the filings and no notes
   add --smoke for the small CI subset, --save-baseline to also write evals/baseline.json
 """
 
@@ -20,6 +21,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from importlib.metadata import version
+from pathlib import Path
 
 import tiktoken
 
@@ -32,6 +34,7 @@ from grounded.generate.citations import abstained, cited_ids
 from grounded.generate.prompt import SYSTEM, build_user_prompt
 from grounded.llm.client import LLMResult
 from grounded.llm.embeddings import embed
+from grounded.retrieve.acl import Principal, allowed_groups, document_groups, load_acl, principal_named
 from grounded.retrieve.search import search
 
 # Rough output sizes, used only for the cost estimate printed before a run.
@@ -50,35 +53,59 @@ def load_suite(smoke: bool) -> list[dict]:
     return items
 
 
-def load_chunks_by_doc() -> dict[str, list[dict]]:
-    by_doc = defaultdict(list)
-    with settings.chunks_path.open() as f:
-        for line in f:
-            chunk = json.loads(line)
-            by_doc[chunk["doc_id"]].append(chunk)
+def mark_restricted(items: list[dict], principal: Principal) -> None:
+    """
+    Set item["restricted"]: True if this principal may not read what the answer needs.
+    `tenants` lists the groups that can answer; empty means everyone.
+
+    Stops if `tenants` disagrees with data/acl.json. A typo there would otherwise turn
+    a real miss into a correct refusal.
+    """
+    groups, known = set(allowed_groups(principal)), set(load_acl()["groups"])
+    for item in items:
+        tenants = set(item["tenants"])
+        if not tenants <= known:
+            raise ValueError(f"{item['id']}: unknown groups in tenants: {sorted(tenants - known)}")
+        item["restricted"] = bool(tenants) and not tenants & groups
+        documents = {e["doc_id"] for e in item["evidence"]}
+        readable = all(groups & set(document_groups(d)) for d in documents)
+        if documents and readable == item["restricted"]:
+            raise ValueError(f"{item['id']}: tenants {sorted(tenants)} and {settings.acl_path} disagree on "
+                             f"whether {principal.user_id} can read {sorted(documents)}")
+
+
+def load_chunks_by_doc(principal: Principal) -> dict[str, list[dict]]:
+    """Every chunk this principal may read, for the ceiling and the index statistics."""
+    groups, by_doc = set(allowed_groups(principal)), defaultdict(list)
+    for path in (settings.chunks_path, settings.notes_path):
+        with path.open() as f:
+            for line in f:
+                chunk = json.loads(line)
+                if groups & set(document_groups(chunk["doc_id"])):
+                    by_doc[chunk["doc_id"]].append(chunk)
     return by_doc
 
 
 # --- Stage 1: retrieval ----------------------------------------------------------
 
-def run_retrieval(items: list[dict]) -> tuple[list[dict], dict[str, list[dict]]]:
+def run_retrieval(principal: Principal, items: list[dict]) -> tuple[list[dict], dict[str, list[dict]]]:
     """Return one result per question, plus the full chunks each question retrieved."""
-    chunks_by_doc = load_chunks_by_doc()
+    chunks_by_doc = load_chunks_by_doc(principal)
     # The reranker orders all its candidates anyway. Keeping them costs nothing, and
     # recall@budget needs more than 10 chunks when chunks are small.
     depth = max(settings.candidate_k, settings.retrieval_k) if settings.rerank else settings.retrieval_k
     embed([i["question"] for i in items])      # one batch, so the timing below is search only
-    search(items[0]["question"], depth)     # warm up: connect, load the reranker
+    search(principal, items[0]["question"], depth)     # warm up: connect, load the reranker
     results, retrieved = [], {}
     for n, item in enumerate(items, 1):
         start = time.perf_counter()
-        found = search(item["question"], depth)
+        found = search(principal, item["question"], depth)
         seconds = time.perf_counter() - start
         chunks = retrieved[item["id"]] = found.chunks[:settings.retrieval_k]
         if settings.rerank and n % 20 == 0:
             print(f"  searched {n}/{len(items)}", flush=True)
-        scores = None                          # unanswerable questions have nothing to find
-        if item["evidence"]:
+        scores = None                          # unanswerable and restricted questions have nothing to find
+        if item["evidence"] and not item["restricted"]:
             scores = metrics.retrieval_scores(chunks, item["evidence"])
             scores["recall@budget"] = metrics.recall_within(found.chunks, item["evidence"],
                                                             settings.recall_token_budget)
@@ -86,7 +113,7 @@ def run_retrieval(items: list[dict]) -> tuple[list[dict], dict[str, list[dict]]]
             scores["candidate_recall"] = metrics.candidate_recall(found.candidates, item["evidence"])
         results.append({
             "id": item["id"], "source": item["source"], "split": item["split"],
-            "answer_type": item["answer_type"], "question": item["question"],
+            "answer_type": item["answer_type"], "restricted": item["restricted"], "question": item["question"],
             "retrieved": [{"chunk_id": c["chunk_id"], "score": round(c["score"], 4)} for c in chunks],
             "shown_tokens": sum(c["n_tokens"] for c in chunks[:settings.generation_k]),
             "retrieval_s": round(seconds, 4),
@@ -104,7 +131,7 @@ def estimate_cost(items: list[dict], retrieved: dict) -> tuple[int, float]:
     prompt = sum(len(enc.encode(SYSTEM + build_user_prompt(
         i["question"], retrieved[i["id"]][:settings.generation_k]), disallowed_special=()))
         for i in items)
-    judged = sum(1 for i in items if i["evidence"])
+    judged = sum(1 for i in items if i["evidence"] and not i["restricted"])
     cost = settings.cost(settings.answer_model, prompt, EST_ANSWER_OUTPUT * len(items),
                          settings.answer_service_tier)
     cost += settings.cost(settings.judge_model, int(prompt * CLAUDE_TOKEN_FACTOR),
@@ -126,7 +153,7 @@ def grade(item: dict, chunks: list[dict]) -> dict:
     out = {"answer": reply.text, "abstained": declined, "cited": cited, "answer_usage": usage(reply),
            "citation_accuracy": None, "faithful": None, "judge_reason": None, "judge_usage": None}
 
-    if not item["evidence"]:                   # unanswerable: right only if it declined
+    if item["restricted"] or not item["evidence"]:     # no access, or unanswerable: right only if it declined
         out["verdict"] = "correct" if declined else "incorrect"
     elif declined:                             # answerable, but it gave up: no judge needed
         out["verdict"] = "incorrect"
@@ -182,12 +209,17 @@ def operations(results: list[dict]) -> dict:
     return ops
 
 
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def git(*args: str) -> str:
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Run the eval suite.")
+    ap.add_argument("--principal", required=True, help="who is asking: a user from data/acl.json")
     ap.add_argument("--retrieval-only", action="store_true", help="no LLM calls")
     ap.add_argument("--smoke", action="store_true", help="only the CI subset")
     ap.add_argument("--yes", action="store_true", help="approve the cost of the LLM calls")
@@ -197,8 +229,14 @@ def main() -> int:
     if args.save_baseline and args.smoke:
         ap.error("the baseline must come from the full suite, not --smoke")
 
+    try:
+        principal = principal_named(args.principal)
+    except ValueError as error:
+        ap.error(str(error))
+
     items = load_suite(args.smoke)
-    results, retrieved = run_retrieval(items)
+    mark_restricted(items, principal)
+    results, retrieved = run_retrieval(principal, items)
 
     if not args.retrieval_only:
         calls, dollars = estimate_cost(items, retrieved)
@@ -213,13 +251,16 @@ def main() -> int:
         "run_name": args.run_name,
         "mode": "retrieval-only" if args.retrieval_only else "full",
         "smoke": args.smoke,
+        "principal": {"user_id": principal.user_id, "groups": sorted(principal.groups)},
         "timestamp": now.isoformat(timespec="seconds"),
         "git_commit": git("rev-parse", "HEAD"),
         "git_dirty": bool(git("status", "--porcelain", "--", ".", ":!evals/results")),   # results are output, not code
         "suite": settings.suite_path.name,
-        "suite_sha256": hashlib.sha256(settings.suite_path.read_bytes()).hexdigest(),
-        "chunks_sha256": hashlib.sha256(settings.chunks_path.read_bytes()).hexdigest(),
-        "chunk_stats": metrics.chunk_stats([c for doc in load_chunks_by_doc().values() for c in doc]),
+        "suite_sha256": sha256(settings.suite_path),
+        "chunks_sha256": sha256(settings.chunks_path),
+        "notes_sha256": sha256(settings.notes_path),
+        "acl_sha256": sha256(settings.acl_path),
+        "chunk_stats": metrics.chunk_stats([c for doc in load_chunks_by_doc(principal).values() for c in doc]),
         "config": settings.snapshot(),
         "libraries": {name: version(name) for name in LIBRARIES},
         "groups": metrics.grouped(results),

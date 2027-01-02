@@ -5,11 +5,12 @@ import pytest
 from evals.metrics import candidate_recall
 from grounded.config import Settings, settings
 from grounded.retrieve import bm25, dense, rerank, search, sparse
+from grounded.retrieve.acl import acl_filter, principal_named
 from grounded.retrieve.hybrid import rrf
 
 
 def ranking(*ids):
-    return [{"chunk_id": cid, "text": cid.lower(), "score": 0.0} for cid in ids]
+    return [{"chunk_id": cid, "text": cid.lower(), "score": 0.0, "groups": ["public"]} for cid in ids]
 
 
 def ids(chunks):
@@ -75,6 +76,22 @@ def test_qdrant_scores_equal_bm25_computed_by_hand():
     assert {h.id: pytest.approx(h.score, rel=1e-4) for h in hits} == {n: score(d) for n, d in enumerate(docs)}
 
 
+# --- Ties ---------------------------------------------------------------------------
+
+def test_ties_at_the_cutoff_go_to_the_smaller_chunk_id(monkeypatch):
+    """Qdrant's own order for equal scores depends on the whole collection."""
+    from types import SimpleNamespace as Hit
+    def fake(stored):
+        query = lambda *_, limit, **__: Hit(points=stored[:limit])
+        monkeypatch.setattr(dense, "_client", lambda: Hit(query_points=query))
+        return ids(dense.top_chunks(2, acl_filter(["public"]), 1e-5))
+    hit = lambda cid, score: Hit(payload={"chunk_id": cid}, score=score)
+    tied = [hit(cid, 5.0 + n * 1e-7) for n, cid in enumerate("FBECDA")][::-1]
+    assert fake([hit("Z", 9.0), *tied, hit("Y", 1.0)]) == ["Z", "A"]
+    assert fake([hit("Z", 9.0), *tied[::-1]]) == ["Z", "A"]
+    assert fake([hit("Z", 9.0)]) == ["Z"] and fake([]) == []
+
+
 # --- RRF --------------------------------------------------------------------------
 
 def test_rrf_rewards_agreement():
@@ -118,7 +135,7 @@ def stubs(monkeypatch):
     """Fake searches that record how many chunks they were asked for."""
     asked = {}
     def fake(name, *found):
-        def retrieve(question, k):
+        def retrieve(question, k, allowed):
             asked[name] = k
             return ranking(*found)[:k]
         return retrieve
@@ -138,7 +155,7 @@ def stubs(monkeypatch):
 def test_flags_pick_the_stages(monkeypatch, stubs, mode, reranked, expected, asked):
     monkeypatch.setattr(settings, "retrieval_mode", mode)
     monkeypatch.setattr(settings, "rerank", reranked)
-    found = search.search("q", 2)
+    found = search.search(principal_named("benchmark"), "q", 2)
     assert ids(found.chunks) == expected and stubs == asked
     assert (found.candidates is not None) == reranked
     assert ("rerank" in found.seconds) == reranked

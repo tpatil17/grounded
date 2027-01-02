@@ -24,6 +24,8 @@ class Settings(BaseSettings):
 
     # Paths
     manifest_paths: list[Path] = [Path("data/manifest.json"), Path("data/manifest_financebench.json")]
+    internal_manifest_path: Path = Path("data/manifest_internal.json")     # the fictional team notes
+    acl_path: Path = Path("data/acl.json")
     processed_dir: Path = Path("data/processed")
     cache_dir: Path = Path("data/cache")
     suite_path: Path = Path("evals/suite/grounded_10k_v1.jsonl")
@@ -68,9 +70,15 @@ class Settings(BaseSettings):
     rrf_k: int = 60                        # the constant in 1 / (k + rank)
     recall_token_budget: int = 2560        # eval only: 5 x 512, the text the answer model reads at baseline
 
+    # Closer scores are a tie, ordered by chunk ID. BM25 needs more room: its float32 rounding noise
+    # reaches 8e-6, while cosine scores are exact but sit much closer together.
+    dense_tie: float = 1e-5
+    sparse_tie: float = 3e-5
+
     # BM25. Changing the tokenizer or these values means a new sparse_version and a new `make ingest`.
     sparse_vector_name: str = "bm25"
     sparse_version: str = "bm25v1"
+    acl_version: str = "acl1"              # how groups are stored on each point; older indexes have none
     bm25_k1: float = 1.2                   # how fast repeating a word stops adding score
     bm25_b: float = 0.75                   # how strongly long chunks are penalised
 
@@ -128,11 +136,16 @@ class Settings(BaseSettings):
     @property
     def index_name(self) -> str:
         """One collection per ingestion config, so ablations never overwrite each other."""
-        return f"{self.chunk_set}_{self.embedding_model}_{self.sparse_version}"
+        return f"{self.chunk_set}_{self.embedding_model}_{self.sparse_version}_{self.acl_version}"
 
     @property
     def chunks_path(self) -> Path:
         return self.processed_dir / f"chunks_{self.chunk_set}.jsonl"
+
+    @property
+    def notes_path(self) -> Path:
+        """The internal notes' chunks, kept apart so the filings' file and its hash do not change."""
+        return self.processed_dir / f"notes_{self.chunk_set}.jsonl"
 
     @property
     def docling_dir(self) -> Path:

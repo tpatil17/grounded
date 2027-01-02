@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import sys
 
-from evals.compare import load
+from evals.compare import load, questions
 from evals.metrics import percentile
 from evals.report import fmt, table
 
@@ -76,7 +76,7 @@ def main() -> int:
     if len(sys.argv) < 3:
         raise SystemExit(__doc__)
     runs = [load(ref) for ref in sys.argv[1:]]
-    if len({(r["suite_sha256"], r["smoke"]) for r in runs}) > 1:
+    if len({questions(r) for r in runs}) > 1:
         raise SystemExit("These runs used different questions, so they cannot share a table.")
     print("\n\n".join([quality(runs), sizes(runs), changed_questions(runs)]))
     return 0

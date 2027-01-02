@@ -129,6 +129,9 @@ def percentile(values: list[float], p: float) -> float | None:
 
 def summarize(items: list[dict]) -> dict:
     """Aggregate one group of per question results. Missing metrics come out as None."""
+    def declined(wanted) -> float | None:
+        return average(float(i["generation"]["abstained"]) for i in items if i.get("generation") and wanted(i))
+
     retrieval = [i["retrieval"] for i in items if i.get("retrieval")]
     generation = [i["generation"] for i in items if i.get("generation")]
     names = [f"recall@{k}" for k in K_VALUES] + ["rr"] + [f"all_found@{k}" for k in K_VALUES] + ["ceiling"]
@@ -141,19 +144,25 @@ def summarize(items: list[dict]) -> dict:
     out["partial"] = average(g["partial"] for g in generation)
     out["faithful"] = average(g["faithful"] for g in generation)
     out["citation_accuracy"] = average(g["citation_accuracy"] for g in generation)
-    # Declining is right on unanswerable questions and a miss on all the others.
-    out["abstained_unanswerable"] = average(
-        float(i["generation"]["abstained"]) for i in items
-        if i.get("generation") and i["answer_type"] == "unanswerable")
-    out["abstained_answerable"] = average(
-        float(i["generation"]["abstained"]) for i in items
-        if i.get("generation") and i["answer_type"] != "unanswerable")
+    # Declining is right on unanswerable and restricted questions, and a miss on all the others.
+    out["abstained_unanswerable"] = declined(lambda i: not i.get("restricted") and i["answer_type"] == "unanswerable")
+    out["abstained_answerable"] = declined(lambda i: not i.get("restricted") and i["answer_type"] != "unanswerable")
+    out["abstained_restricted"] = declined(lambda i: i.get("restricted"))
     return out
 
 
 def grouped(items: list[dict]) -> dict[str, dict]:
-    """Summaries for all questions, each source and split, and each answer type within them."""
+    """
+    Summaries for all questions, each source and split, and each answer type within them.
+
+    Restricted questions, which the principal may not answer, only count in their own
+    group. "combined" leaves them out, so easy refusals cannot raise any other score.
+    """
+    restricted = [i for i in items if i.get("restricted")]      # runs before Phase 4 have no such field
+    items = [i for i in items if not i.get("restricted")]
     groups: dict[str, list[dict]] = {"combined": items}
+    if restricted:
+        groups["restricted"] = restricted
     for i in items:
         groups.setdefault(f"{i['source']} {i['split']}", []).append(i)
     for i in items:

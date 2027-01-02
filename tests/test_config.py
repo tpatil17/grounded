@@ -19,7 +19,7 @@ def test_the_default_retrieval_is_hybrid_with_reranking():
 
 def test_the_naive_names_never_change():
     s = Settings(_env_file=None, **NAIVE)
-    assert s.index_name == "naive_512_64_text-embedding-3-small_bm25v1"
+    assert s.index_name == "naive_512_64_text-embedding-3-small_bm25v1_acl1"
     assert s.chunks_path.name == "chunks_naive_512_64.jsonl"
 
 
